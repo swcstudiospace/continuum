@@ -85,7 +85,7 @@ withLocation(undefined, () => {
 		assert.equal(isTrustedInstanceUrl(`https://engine.example${MOUNT}`), true, 'configured engine origin');
 		assert.equal(isTrustedInstanceUrl(`https://evil.example${MOUNT}`), false, 'foreign host, no base');
 		assert.equal(isTrustedInstanceUrl(`\nhttps://evil.example${MOUNT}`), false, 'control-prefixed foreign');
-		assert.equal(isTrustedInstanceUrl(`http://127.0.0.1:4100${MOUNT}`), true, 'loopback engine, no base');
+		assert.equal(isTrustedInstanceUrl(`http://127.0.0.1:4100${MOUNT}`), false, 'loopback refused when an engine origin is configured');
 		assert.equal(isTrustedInstanceUrl(MOUNT), true, 'root-relative mount, no base');
 		assert.equal(isTrustedInstanceUrl('/other/service'), false, 'non-agent path, no base');
 		assert.equal(isTrustedInstanceUrl('api/agents/MissionAgent/mip-1'), false, 'bare relative, no base');
@@ -95,6 +95,7 @@ withLocation(undefined, () => {
 	withEngineOrigin(undefined, () => {
 		assert.equal(isTrustedInstanceUrl(`https://engine.example${MOUNT}`), false, 'unconfigured foreign origin refused');
 		assert.equal(isTrustedInstanceUrl(MOUNT), false, 'root-relative without engine origin refused');
+		assert.equal(isTrustedInstanceUrl(`http://127.0.0.1:4100${MOUNT}`), true, 'loopback engine with no configured origin');
 	});
 });
 

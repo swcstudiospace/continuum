@@ -184,14 +184,18 @@ export function resolveTrustedInstanceUrl(url: string): string | undefined {
 	if (baseOrigin !== undefined) {
 		return parsed.origin === baseOrigin ? parsed.href : undefined;
 	}
-	// Location-less host: the value must name the engine itself —
-	// loopback, or the host-configured engine origin.
+	// Location-less host: the value must name the engine itself.
+	// A configured engine origin is authoritative — when one is set,
+	// only it is trusted (loopback included only if it IS the
+	// configured origin). Loopback is trusted only with no configured
+	// origin, i.e. the engine on the same device as the shell.
+	const configured = engineOriginUrl();
+	if (configured !== undefined) {
+		return parsed.origin === configured.origin ? parsed.href : undefined;
+	}
 	const loopback =
 		parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
-	if (loopback) return parsed.href;
-	const configured = engineOriginUrl();
-	if (configured !== undefined && parsed.origin === configured.origin) return parsed.href;
-	return undefined;
+	return loopback ? parsed.href : undefined;
 }
 
 /**

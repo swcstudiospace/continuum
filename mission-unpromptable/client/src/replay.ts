@@ -99,7 +99,12 @@ function sanitizeEntry(record: Record<string, unknown>): TransmissionEntry {
 		if (typeof record[field] === 'string') entry[field] = record[field];
 	}
 	for (const field of NUMBER_FIELDS) {
-		if (typeof record[field] === 'number') entry[field] = record[field];
+		const value = record[field];
+		// JSON numbers can still be Infinity (1e999) or negative; only
+		// finite, non-negative values may reach the totals.
+		if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+			entry[field] = value;
+		}
 	}
 	if (typeof record.pass === 'boolean') entry.pass = record.pass;
 	return entry as TransmissionEntry;

@@ -16,7 +16,12 @@ import { useMemo, useRef, useState } from 'react';
 import { elements } from './platform.ts';
 import { buildReplay, parseTransmissionLog, scoreSession } from './replay.ts';
 import { sampleSummary, sampleTransmissionLog } from './sample-session.ts';
-import { createEventSourceTransport, isTrustedInstanceUrl, useFlueAgent } from './useFlueAgent.ts';
+import {
+	createEventSourceTransport,
+	isTrustedInstanceUrl,
+	resolveTrustedInstanceUrl,
+	useFlueAgent,
+} from './useFlueAgent.ts';
 
 type Screen = 'missions' | 'play' | 'spectate';
 
@@ -38,6 +43,10 @@ function instanceUrlFromQuery(): string | undefined {
 
 function PlayScreen() {
 	const url = useMemo(instanceUrlFromQuery, []);
+	const resolvedHref = useMemo(
+		() => (url === undefined ? undefined : resolveTrustedInstanceUrl(url)),
+		[url],
+	);
 	const trusted = url !== undefined && isTrustedInstanceUrl(url);
 	// The EventSource transport is built lazily and only for a trusted
 	// instance: hosts without an EventSource keep the screen dormant.
@@ -76,7 +85,19 @@ function PlayScreen() {
 		if (busyRef.current) return;
 		busyRef.current = true;
 		setBusy(true);
-		action()
+		let pending: Promise<unknown>;
+		try {
+			pending = action();
+		} catch (error) {
+			// A synchronous throw must not wedge the controls: release
+			// the guard and report it like a rejection.
+			busyRef.current = false;
+			setBusy(false);
+			const message = error instanceof Error ? error.message : String(error);
+			setActionError(message);
+			return;
+		}
+		pending
 			.then(() => {
 				setActionError(undefined);
 				onSuccess?.();
@@ -121,10 +142,17 @@ function PlayScreen() {
 		);
 	}
 	const instance = (() => {
-		// Display only origin + path: never the raw value, so no
-		// userinfo or control characters can reach the screen.
+		// Display the gate-resolved href (origin + path only): never
+		// the raw value, so no userinfo or control characters can
+		// reach the screen, and a root-relative mount on a
+		// location-less host displays its resolved engine URL.
+		if (resolvedHref === undefined) return '(unresolved instance URL)';
 		try {
-			const parsed = new URL(url, globalThis.location?.href);
+			const parsed = new URL(
+				resolvedHref,
+				globalThis.location?.href ??
+					(globalThis as { MIP_ENGINE_ORIGIN?: string }).MIP_ENGINE_ORIGIN,
+			);
 			return `${parsed.origin}${parsed.pathname}`;
 		} catch {
 			return '(unparseable instance URL)';
