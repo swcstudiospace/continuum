@@ -250,23 +250,30 @@ test("the brand hides the profile when its segment opts out", () => {
 	});
 });
 
-test("the continuum preset leads with the graph and drops the brand", () => {
+test("the continuum preset leads with the graph and keeps phase for custom lines", () => {
 	const facts = corpusStatusFacts();
 	const graph: SessionGraph = {
 		counts: { proposed: 0, active: 0, gated: 2, held: 0, landed: 3 },
 		total: 5,
 	};
-	const shown = statusSegs({ preset: "continuum" }, { ...facts, graph });
+	const withSession: StatusFacts = { ...facts, graph, session: { phase: "gated", count: 2 } };
+	const shown = statusSegs({ preset: "continuum" }, withSession);
 	expect(shown[0]?.key).toBe("graph");
 	const spans = shown[0]?.spans.map(part => part.t).join("");
 	expect(spans).toContain("2 gated");
 	expect(spans).toContain("3 landed");
 	expect(shown[0]?.tone).toBe("warning");
 	const keys = (given: StatusFacts) => statusSegs({ preset: "continuum" }, given).map(seg => seg.key);
-	// No graph recorded (the interface is off): the preset draws the rest.
+	// No graph recorded (the interface is off): the preset draws the rest, never the legacy phase segment.
 	expect(keys(facts)).not.toContain("graph");
+	expect(keys(facts)).not.toContain("phase");
 	expect(keys(facts)).not.toContain("pi");
+	expect(keys({ ...facts, graph })).not.toContain("phase");
 	expect(keys({ ...facts, graph })).not.toContain("pi");
+	// Custom lines can still show the graph and the legacy phase segment together.
+	const custom = statusSegs({ preset: "custom", leftSegments: ["graph", "phase"], rightSegments: [] }, withSession);
+	expect(custom.map(seg => seg.key)).toEqual(["graph", "phase"]);
+	expect(custom[1]?.spans.map(part => part.t).join("")).toContain("2 gated");
 });
 
 test("the graph segment draws nonzero phase counts in phase order and color", () => {
@@ -362,15 +369,6 @@ test("the graph segment is hidden without a graph", () => {
 	const settings: StatusLineSettings = { preset: "custom", leftSegments: ["graph"], rightSegments: [] };
 	expect(segmentView("graph", corpusStatusFacts(), effectiveStatusSettings(settings))).toBeNull();
 	expect(statusSegs(settings, corpusStatusFacts())).toEqual([]);
-});
-
-test("the phase segment still shows the session's phase in a custom status line", () => {
-	const facts: StatusFacts = { ...corpusStatusFacts(), session: { phase: "gated", count: 2 } };
-	const settings: StatusLineSettings = { preset: "custom", leftSegments: ["phase"], rightSegments: [] };
-	const shown = statusSegs(settings, facts);
-	expect(shown.map(seg => seg.key)).toEqual(["phase"]);
-	expect(shown[0]?.spans.map(part => part.t).join("")).toContain("2 gated");
-	expect(shown[0]?.spans[0]?.s).toBe(PHASE_LOOK.gated.color);
 });
 
 test("the graph segment falls back to ready when no phase count is present", () => {

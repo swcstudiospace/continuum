@@ -737,12 +737,14 @@ function graphSeg(input: SegInput): SegView | null {
 		const look = PHASE_LOOK[phase];
 		return { color: look.color, text: `${glyph(input, look.symbol)} ${graph.counts[phase]} ${phase}` };
 	});
-	const spans = entries.flatMap(({ text, color }, index) => [
+	const spans: TspSpan[] = entries.flatMap(({ text, color }, index) => [
 		...(index > 0 ? [span(" · ", "dim")] : []),
 		span(text, color),
 	]);
+	const first = entries[0];
+	if (!first) return null;
 	const pieces: LookPiece[] = [
-		{ icon: "continuum", s: entries[0]!.color },
+		{ icon: "continuum", s: first.color },
 		...entries.flatMap(({ text, color }, index): LookPiece[] => [
 			...(index > 0 ? [{ t: " · ", s: "dim" }] : []),
 			{ t: text, s: color },
@@ -750,7 +752,7 @@ function graphSeg(input: SegInput): SegView | null {
 	];
 	const summary = entries.map(({ text }) => text).join(" · ");
 	return {
-		...view(input, spans, pieces, "continuum", toneOf(PHASE_LOOK[phases[0]!].color)),
+		...view(input, spans, pieces, "continuum", toneOf(first.color)),
 		title: `Graph Phase Continuum: ${summary}. /continuum opens the graph`,
 	};
 }
