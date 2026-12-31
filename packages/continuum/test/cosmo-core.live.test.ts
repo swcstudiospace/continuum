@@ -181,8 +181,7 @@ describe.skipIf(!LIVE)("cosmo core live proof — native LSP reads (FLIP-PROOF r
 		if (definition.ok) expect((definition.value as { definition: unknown }).definition).not.toBeNull();
 		const references = await core.call("lsp_references", { path: targetFile, ...position });
 		expect(references.ok).toBe(true);
-		if (references.ok)
-			expect(Array.isArray((references.value as { references: unknown[] }).references)).toBe(true);
+		if (references.ok) expect(Array.isArray((references.value as { references: unknown[] }).references)).toBe(true);
 	}, 120_000);
 
 	it("lsp_symbols lists the file's symbols from the spawned server", async () => {

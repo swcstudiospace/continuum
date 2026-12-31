@@ -298,13 +298,16 @@ class LspSession {
 				this.#pending.delete(message.id);
 				clearTimeout(pending.timer);
 				if (message.error)
-					pending.reject(new Error(`LSP error ${message.error.code ?? "?"}: ${message.error.message ?? "unknown"}`));
+					pending.reject(
+						new Error(`LSP error ${message.error.code ?? "?"}: ${message.error.message ?? "unknown"}`),
+					);
 				else pending.resolve(message.result ?? null);
 				return;
 			}
 			// Server-initiated requests (workspace/configuration etc.):
 			// answer null so the server is never left waiting on us.
-			if (typeof message.id === "number" && message.method) this.#send({ jsonrpc: "2.0", id: message.id, result: null });
+			if (typeof message.id === "number" && message.method)
+				this.#send({ jsonrpc: "2.0", id: message.id, result: null });
 		});
 	}
 
@@ -367,10 +370,7 @@ class LspSession {
 	async shutdown(): Promise<void> {
 		if (!this.alive) return;
 		try {
-			await Promise.race([
-				this.request("shutdown", null),
-				new Promise(resolve => setTimeout(resolve, 2_000)),
-			]);
+			await Promise.race([this.request("shutdown", null), new Promise(resolve => setTimeout(resolve, 2_000))]);
 			this.#notify("exit", null);
 		} catch {
 			// fall through to kill
@@ -474,10 +474,7 @@ export class LspClient {
 		return { path: path.resolve(filePath), workspace: workspaceRoot, position: { line, character }, references };
 	}
 
-	async symbols(
-		filePath: string,
-		workspace?: string,
-	): Promise<{ path: string; workspace: string; symbols: unknown }> {
+	async symbols(filePath: string, workspace?: string): Promise<{ path: string; workspace: string; symbols: unknown }> {
 		const { session, uri, workspaceRoot } = await this.#open(filePath, workspace);
 		const symbols = await session.request("textDocument/documentSymbol", { textDocument: { uri } });
 		return { path: path.resolve(filePath), workspace: workspaceRoot, symbols };

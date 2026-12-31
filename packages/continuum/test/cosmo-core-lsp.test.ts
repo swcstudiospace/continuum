@@ -140,7 +140,9 @@ describe("native LSP handlers' argument handling", () => {
 
 	it("refuses a missing path instead of fabricating a result", async () => {
 		const ctx = stubContext([]);
-		await expect(NATIVE_HANDLERS.get("lsp_diagnostics")!({}, ctx)).rejects.toThrow("missing required string argument");
+		await expect(NATIVE_HANDLERS.get("lsp_diagnostics")!({}, ctx)).rejects.toThrow(
+			"missing required string argument",
+		);
 		await expect(NATIVE_HANDLERS.get("sys_lsp_diagnostics")!({}, ctx)).rejects.toThrow(
 			"missing required string argument",
 		);

@@ -434,7 +434,6 @@ const receiptCheck: NativeHandler = async (args, ctx) => {
 	return { receipts: rows, count: rows.length };
 };
 
-
 function intArg(args: Readonly<Record<string, unknown>>, name: string): number {
 	const value = args[name];
 	return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : 0;
@@ -454,17 +453,32 @@ const sysLspDiagnostics: NativeHandler = async (args, ctx) => lspDiagnostics(arg
 
 const lspDefinition: NativeHandler = async (args, ctx) => {
 	const file = stringArg(args, "path");
-	return (ctx.lspClient ?? sharedLspClient).definition(file, intArg(args, "line"), intArg(args, "character"), workspaceArg(args));
+	return (ctx.lspClient ?? sharedLspClient).definition(
+		file,
+		intArg(args, "line"),
+		intArg(args, "character"),
+		workspaceArg(args),
+	);
 };
 
 const lspReferences: NativeHandler = async (args, ctx) => {
 	const file = stringArg(args, "path");
-	return (ctx.lspClient ?? sharedLspClient).references(file, intArg(args, "line"), intArg(args, "character"), workspaceArg(args));
+	return (ctx.lspClient ?? sharedLspClient).references(
+		file,
+		intArg(args, "line"),
+		intArg(args, "character"),
+		workspaceArg(args),
+	);
 };
 
 const lspHover: NativeHandler = async (args, ctx) => {
 	const file = stringArg(args, "path");
-	return (ctx.lspClient ?? sharedLspClient).hover(file, intArg(args, "line"), intArg(args, "character"), workspaceArg(args));
+	return (ctx.lspClient ?? sharedLspClient).hover(
+		file,
+		intArg(args, "line"),
+		intArg(args, "character"),
+		workspaceArg(args),
+	);
 };
 
 const lspSymbols: NativeHandler = async (args, ctx) => {
