@@ -54,10 +54,15 @@ function PlayScreen() {
 		() => {
 			if (!trusted) return undefined;
 			// The EventSource transport is for hosts whose fetch cannot
-			// stream (Lynx): a host WITH a location global is a browser,
-			// where the SDK's streaming fetch is the default and carries
-			// the protocol headers EventSource cannot send.
-			if (globalThis.location !== undefined) return undefined;
+			// stream (Lynx): a browser uses the SDK's streaming fetch,
+			// which carries the protocol headers EventSource cannot
+			// send. The capability that decides is a streaming fetch —
+			// probed by ReadableStream on the host global — not the
+			// mere presence of a location global, so a Lynx host that
+			// shims location still gets its EventSource transport.
+			if (typeof (globalThis as { ReadableStream?: unknown }).ReadableStream === 'function') {
+				return undefined;
+			}
 			try {
 				return createEventSourceTransport();
 			} catch {

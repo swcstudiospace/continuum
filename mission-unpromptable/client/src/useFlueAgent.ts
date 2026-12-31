@@ -164,7 +164,14 @@ export function resolveTrustedInstanceUrl(url: string): string | undefined {
 		// Root-relative on a location-less host: trusted only as an
 		// agent mount, and only once the hook can resolve it against
 		// the configured engine origin.
-		return AGENT_MOUNT.test(cleaned) ? cleaned : undefined;
+		// Resolve dot segments explicitly: the mount regex admits
+		// literal '.' and '..' as segment characters, so a path like
+		// /api/agents/../agents/<A>/<id> must not pass as a mount —
+		// only the parser-normalised form is compared.
+		const segments = cleaned.split('/').filter((segment) => segment !== '' && segment !== '.');
+		if (segments.includes('..')) return undefined;
+		const normalisedPath = `/${segments.join('/')}`;
+		return AGENT_MOUNT.test(normalisedPath) ? normalisedPath : undefined;
 	}
 	let parsed: URL;
 	let baseOrigin: string | undefined;

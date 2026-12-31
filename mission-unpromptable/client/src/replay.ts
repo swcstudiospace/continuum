@@ -212,11 +212,18 @@ export function scoreSession(summary: SessionSummary): {
 	withinPar: boolean;
 	efficiency: number;
 } {
+	// Summary numbers get the same discipline as log fields: only
+	// finite, non-negative values may score; anything else scores 0
+	// rather than producing NaN or negative nonsense.
+	const sane = (value: number): number =>
+		typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+	const transmissions = sane(summary.transmissions);
+	const par = sane(summary.par);
 	return {
 		pass: summary.verdict === 'PASS',
-		withinPar: summary.transmissions <= summary.par,
+		withinPar: transmissions <= par,
 		// Transmissions are the primary score (design note): efficiency
 		// is par over actual, capped at 1 — fewer transmissions, higher.
-		efficiency: summary.transmissions === 0 ? 0 : Math.min(1, summary.par / summary.transmissions),
+		efficiency: transmissions === 0 ? 0 : Math.min(1, par / transmissions),
 	};
 }
