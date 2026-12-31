@@ -31,10 +31,26 @@ function readJsonl(path) {
 		.map((line) => JSON.parse(line));
 }
 
+// Session ids are adapter-generated and full-length (F-4). Every
+// entry point validates the shape before an id touches a path, so a
+// caller-supplied id can never traverse out of the sessions tree (F-6).
+const SESSION_ID_RE =
+	/^mip-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function assertSessionId(id) {
+	if (typeof id !== 'string' || !SESSION_ID_RE.test(id)) {
+		throw new Error(`invalid session id: ${String(id)}`);
+	}
+}
+
 export class SessionAdapter {
 	// One stub server per session (F-3): sessions never share a port,
 	// a ledger or token totals.
 	#sessions = new Map();
+	// Sessions with a transmit in flight (F-11): a second transmit on
+	// the same session is refused, so the verdict-file offsets a
+	// transmit reads back can never race a concurrent one.
+	#inFlight = new Set();
 
 	#dir(id) {
 		return join(sessionsRoot, id);
@@ -92,8 +108,21 @@ export class SessionAdapter {
 	}
 
 	async transmit(id, text) {
+		assertSessionId(id);
 		const session = this.#sessions.get(id);
 		if (!session) throw new Error(`unknown session ${id}`);
+		if (this.#inFlight.has(id)) {
+			throw new Error(`transmit already in flight for session ${id}`);
+		}
+		this.#inFlight.add(id);
+		try {
+			return await this.#transmitInner(id, text, session);
+		} finally {
+			this.#inFlight.delete(id);
+		}
+	}
+
+	async #transmitInner(id, text, session) {
 		const dir = this.#dir(id);
 		const before = { ...session.stub.totals };
 		const verdictFile = join(dir, 'verdicts.jsonl');
@@ -196,6 +225,7 @@ export class SessionAdapter {
 	}
 
 	getLog(id) {
+		assertSessionId(id);
 		const entries = readJsonl(this.#logPath(id));
 		const transmissions = entries.filter((e) => e.role === 'player').length;
 		const totalTokens = entries.reduce(
@@ -229,6 +259,7 @@ export class SessionAdapter {
 	}
 
 	async dispose(id) {
+		assertSessionId(id);
 		this.#append(id, {
 			ts: new Date().toISOString(),
 			session: id,

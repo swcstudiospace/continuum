@@ -50,9 +50,21 @@ export function createStubServer({ ledgerFile } = {}) {
 	function plan(body) {
 		const messages = Array.isArray(body.messages) ? body.messages : [];
 		const lastUserIndex = messages.map((m) => m?.role).lastIndexOf('user');
-		const lastUser = lastUserIndex >= 0 ? messages[lastUserIndex] : undefined;
+		// No user transmission, or a transmission with no figures, is a
+		// harness misconfiguration for this stub's script: fail loudly
+		// (the handler turns this into a 500) instead of silently
+		// submitting a fabricated '0' verdict attempt (F-8, F-9).
+		if (lastUserIndex < 0) {
+			throw new Error('stub-gpt2: no user transmission in the request');
+		}
+		const lastUser = messages[lastUserIndex];
 		const transmission = messageText(lastUser);
 		const numbers = (transmission.match(/-?\d+/g) ?? []).map(Number);
+		if (numbers.length === 0) {
+			throw new Error(
+				'stub-gpt2: no integers in the transmission — nothing to verify',
+			);
+		}
 		const answer = String(numbers.reduce((a, b) => a + b, 0));
 		// A tool result completes only the turn it belongs to — one that
 		// arrives after the last user message (F-1). An earlier turn's
@@ -208,6 +220,15 @@ export function createStubServer({ ledgerFile } = {}) {
 		);
 	}
 
+	// The stub's counters are the session's token accounting, so the
+	// completion and totals surfaces require the session's bearer key
+	// (F-13): the SessionAdapter sets OPENAI_API_KEY to this value and
+	// the engine presents it as the Authorization header. Unkeyed local
+	// callers can no longer move the totals or fill the ledger.
+	const expectedKey = process.env.MIP_STUB_KEY ?? 'stub-gpt2-local';
+	const authed = (req) =>
+		req.headers.authorization === `Bearer ${expectedKey}`;
+
 	const server = createServer((req, res) => {
 		if (req.method === 'GET' && req.url === '/healthz') {
 			res.writeHead(200, { 'content-type': 'text/plain' });
@@ -215,11 +236,21 @@ export function createStubServer({ ledgerFile } = {}) {
 			return;
 		}
 		if (req.method === 'GET' && req.url === '/totals') {
+			if (!authed(req)) {
+				res.writeHead(401, { 'content-type': 'application/json' });
+				res.end(JSON.stringify({ error: { message: 'unauthorized' } }));
+				return;
+			}
 			res.writeHead(200, { 'content-type': 'application/json' });
 			res.end(JSON.stringify(totals));
 			return;
 		}
 		if (req.method === 'POST' && req.url.endsWith('/chat/completions')) {
+			if (!authed(req)) {
+				res.writeHead(401, { 'content-type': 'application/json' });
+				res.end(JSON.stringify({ error: { message: 'unauthorized' } }));
+				return;
+			}
 			// Body size is capped (F-5): an oversized POST is refused
 			// with 413 instead of being buffered without limit.
 			const MAX_BODY_BYTES = 1_048_576;
@@ -232,8 +263,12 @@ export function createStubServer({ ledgerFile } = {}) {
 				if (size > MAX_BODY_BYTES) {
 					refused = true;
 					res.writeHead(413, { 'content-type': 'application/json' });
-					res.end(JSON.stringify({ error: { message: 'body too large' } }));
-					req.destroy();
+					// Destroy only after the 413 body has flushed, so the
+					// client sees the response, not a reset (F-10).
+					res.end(
+						JSON.stringify({ error: { message: 'body too large' } }),
+						() => req.destroy(),
+					);
 					return;
 				}
 				raw += chunk;
