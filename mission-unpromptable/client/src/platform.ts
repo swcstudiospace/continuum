@@ -1,0 +1,28 @@
+// Origin: mission-unpromptable app (W4) — the Lynx element mapping.
+//
+// The app's screens are written once against the small element set
+// below. The web shell (main.tsx) renders them with react-dom; the
+// Lynx shell renders the same components with @lynx-js/react, whose
+// intrinsic elements are the native ones in the right column
+// (ARCHITECTURE.md §1.3: native elements only, no DOM).
+//
+//   app element   web (react-dom)   Lynx (ReactLynx)
+//   -----------   ---------------   ----------------
+//   View          <div>             <view>
+//   Text          <span>            <text>
+//   Pressable     <button>          <view bindtap>
+//   ScrollView    <div overflow>    <scroll-view>
+//   TextInput     <input>           <input>
+//
+// Only this file and the entry point differ between shells; screens,
+// state (useFlueAgent) and the replay model are shared verbatim.
+
+export const elements = {
+	View: 'div',
+	Text: 'span',
+	Pressable: 'button',
+	ScrollView: 'div',
+	TextInput: 'input',
+} as const;
+
+export type AppElement = keyof typeof elements;
