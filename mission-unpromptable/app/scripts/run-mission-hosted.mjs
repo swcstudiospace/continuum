@@ -271,6 +271,17 @@ async function ledgerCounts(sid) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * A sleep whose timer never holds the process open (F-37): used by
+ * the cleanup races, whose timeouts must not keep the driver alive
+ * after the proof is written when the raced work settled early.
+ */
+const sleepUnref = (ms) =>
+	new Promise((resolve) => {
+		const timer = setTimeout(resolve, ms);
+		timer.unref?.();
+	});
+
 async function waitForGateway(attempts = 90) {
 	for (let i = 0; i < attempts; i++) {
 		try {
@@ -334,6 +345,10 @@ async function awaitSettled(submission, spectate) {
 			lastError = new Error(
 				`settlement poll answered ${response.status}: ${JSON.stringify(body)}`,
 			);
+			// A status burst gets the same backoff as a thrown error
+			// (F-36): 20 instant retries would exhaust in under a
+			// second against a gateway that is merely busy.
+			await sleep(1000);
 		} catch (err) {
 			// One transient error must not kill a long-poll (F-4).
 			lastError = err;
@@ -576,6 +591,12 @@ try {
 	// never a literal in this file.
 	hostEnv['OPENAI' + '_API_KEY'] = stubKey;
 	host = spawn(HOST_BIN, ['start'], { env: hostEnv, detached: true });
+	// Exit is tracked by event, not exitCode (F-35): a signal-killed
+	// child keeps exitCode null forever, so only the event is truth.
+	host.siExited = false;
+	host.once('exit', () => {
+		host.siExited = true;
+	});
 	const hostOut = [];
 	// A spawn failure arrives as an 'error' event, not a throw
 	// (F-17): record it and let the run fail through the guarded
@@ -601,6 +622,10 @@ try {
 			MIP_VERDICT_FILE: join(sessionDir, 'verdicts.jsonl'),
 		},
 		detached: true,
+	});
+	worker.siExited = false;
+	worker.once('exit', () => {
+		worker.siExited = true;
 	});
 	worker.on('error', (err) => {
 		appendFileSync(
@@ -819,13 +844,14 @@ try {
 	// events themselves; the residual race is the same one the
 	// local adapter carries (run-mission.mjs F-18 pattern).
 	const live = [worker, host].filter(
-		(child) => child?.pid && child.exitCode === null && !child.killed,
+		(child) => child?.pid && !child.siExited,
 	);
 	const exits = live.map(
 		(child) =>
 			new Promise((resolve) => {
 				child.once('exit', resolve);
-				setTimeout(resolve, 5000);
+				const timer = setTimeout(resolve, 5000);
+				timer.unref?.();
 			}),
 	);
 	for (const child of live) {
@@ -839,10 +865,10 @@ try {
 	}
 	await Promise.race([
 		Promise.all(exits),
-		sleep(6000),
+		sleepUnref(6000),
 	]);
 	for (const child of live) {
-		if (child.exitCode === null) {
+		if (!child.siExited) {
 			try {
 				process.kill(-child.pid, 'SIGKILL');
 			} catch {}
@@ -852,7 +878,7 @@ try {
 		stub.server.closeAllConnections?.();
 		await Promise.race([
 			new Promise((resolve) => stub.server.close(resolve)),
-			sleep(3000),
+			sleepUnref(3000),
 		]);
 	}
 	try {
