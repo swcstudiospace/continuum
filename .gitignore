@@ -96,3 +96,6 @@ packages/coding-agent/bench/boot-baseline.json
 /.bazelrc.user
 
 .parity/
+
+# Mission Unpromptable run artefacts (per-session proof records stay on the host)
+mission-unpromptable/app/sessions/
