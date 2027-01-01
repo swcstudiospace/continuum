@@ -59,6 +59,11 @@ pub const TERM_GRACE: Duration = Duration::from_secs(1);
 /// The [`Session`](crate::session::Session) lists a run's live children
 /// through it (pi's `Shell::pids()`). Implementations must not block.
 pub trait SpawnObserver: Send + Sync {
+	/// Taken before an external is started and held until
+	/// [`SpawnObserver::spawned`] has named it (or the start failed). The
+	/// program can run, and its terminal can signal it, before the spawn
+	/// returns, so a reader of the live list waits for this to be released.
+	fn starting(&self) -> parking_lot::MutexGuard<'_, ()>;
 	/// `pid` was spawned; it leads its own session and process group, so
 	/// its process group id is `pid` too (Unix). `detached`: it runs in a
 	/// detached (`nohup`) tree ([`crate::bash::Lineage::detached`]).
@@ -650,6 +655,8 @@ impl Launcher {
 		if let Some(relays) = &mut relays {
 			self.route_text(&mut spec, relays, self.decoding.is_none())?;
 		}
+		// Until the observer has the pid: see [`SpawnObserver::starting`].
+		let _starting = self.observer.as_deref().map(SpawnObserver::starting);
 		let lineage = spec.lineage;
 		// Custody of observed work belongs to its controller. Dropping its
 		// native handle (including at external-host exit) is not cancellation.
