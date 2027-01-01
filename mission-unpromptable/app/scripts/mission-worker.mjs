@@ -115,8 +115,17 @@ function appendVerdict(verdict) {
 	const target = resolve(file);
 	if (!target.startsWith(sessionsRoot + sep)) return;
 	if (!existsSync(dirname(target))) return;
-	const realRoot = realpathSync(sessionsRoot);
-	const realDir = realpathSync(dirname(target));
+	// A sessions root that cannot be canonicalized (missing, or
+	// removed mid-run) skips the append (F-25); it never throws the
+	// tool call away over a filesystem race.
+	let realRoot;
+	let realDir;
+	try {
+		realRoot = realpathSync(sessionsRoot);
+		realDir = realpathSync(dirname(target));
+	} catch {
+		return;
+	}
 	if (!realDir.startsWith(realRoot + sep)) return;
 	let existing = null;
 	try {

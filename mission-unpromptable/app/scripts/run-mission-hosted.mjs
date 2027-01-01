@@ -88,12 +88,18 @@ function assert(condition, message) {
 	if (!condition) fail(`proof failed: ${message}`);
 }
 
-/** KEY=VALUE lines of the relay env file; values are never printed. */
+/**
+ * KEY=VALUE lines of the relay env file; values are never printed.
+ * Handles the shapes a shell env file legitimately carries (F-31):
+ * an optional `export ` prefix, quoted values, and an inline
+ * comment after an unquoted value.
+ */
 function readEnvFile(path) {
 	const out = {};
 	for (const line of readFileSync(path, 'utf8').split('\n')) {
-		const trimmed = line.trim();
+		let trimmed = line.trim();
 		if (!trimmed || trimmed.startsWith('#')) continue;
+		if (trimmed.startsWith('export ')) trimmed = trimmed.slice(7).trim();
 		const eq = trimmed.indexOf('=');
 		if (eq < 1) continue;
 		let value = trimmed.slice(eq + 1).trim();
@@ -102,6 +108,9 @@ function readEnvFile(path) {
 			(value.startsWith("'") && value.endsWith("'"))
 		) {
 			value = value.slice(1, -1);
+		} else {
+			const comment = value.indexOf(' #');
+			if (comment >= 0) value = value.slice(0, comment).trim();
 		}
 		out[trimmed.slice(0, eq).trim()] = value;
 	}
@@ -163,17 +172,19 @@ function journalCommits(dir) {
 	const bytes = readFileSync(join(dir, 'journal.log'));
 	const found = [];
 	let tornTail = false;
-	const step = (offset) => {
-		if (offset === bytes.length) return;
-		if (bytes.subarray(offset).every((byte) => byte === 0)) return;
+	// A loop, not recursion (F-26): a long-lived session's journal
+	// holds thousands of frames and must not grow the stack per frame.
+	let offset = 0;
+	while (offset < bytes.length) {
+		if (bytes.subarray(offset).every((byte) => byte === 0)) break;
 		if (offset + 12 > bytes.length) {
 			tornTail = true;
-			return;
+			break;
 		}
 		const size = bytes.readUInt32BE(offset);
 		if (offset + 12 + size > bytes.length) {
 			tornTail = true;
-			return;
+			break;
 		}
 		const lengthBytes = bytes.subarray(offset, offset + 4);
 		const payload = bytes.subarray(offset + 12, offset + 12 + size);
@@ -184,9 +195,8 @@ function journalCommits(dir) {
 			fail(`journal in ${dir} is corrupt at offset ${offset}: payload CRC`);
 		}
 		found.push(JSON.parse(payload.toString('utf8')));
-		step(offset + 12 + size);
-	};
-	step(0);
+		offset += 12 + size;
+	}
 	return { commits: found, tornTail };
 }
 
@@ -212,18 +222,31 @@ async function databendCount(sql) {
 		fail(`refusing to send the ledger credential to ${url.protocol}//${url.host}`);
 	}
 	const password = readFileSync(PASS_FILE, 'utf8').trim();
+	// A hung ledger must not hang the run (F-27/F-28): the fetch is
+	// time-boxed, and a non-OK or non-JSON answer is a ledger
+	// failure in words, not a raw parse error.
 	const response = await fetch(`${databendUrl}/v1/query`, {
 		method: 'POST',
+		signal: AbortSignal.timeout(30_000),
 		headers: {
 			'content-type': 'application/json',
 			authorization:
 				'Basic ' + Buffer.from(`omega_prime:${password}`).toString('base64'),
 		},
 		body: JSON.stringify({ sql }),
+	}).catch((err) => {
+		fail(`ledger query failed: ${String(err?.message ?? err)}`);
 	});
-	const body = await response.json();
-	if (body.state !== 'Succeeded') {
-		fail(`ledger query failed: ${JSON.stringify(body.error ?? body.state)}`);
+	let body;
+	try {
+		body = await response.json();
+	} catch {
+		fail(`ledger query failed: HTTP ${response.status}, non-JSON answer`);
+	}
+	if (!response.ok || body.state !== 'Succeeded') {
+		fail(
+			`ledger query failed: ${JSON.stringify(body.error ?? body.state ?? response.status)}`,
+		);
 	}
 	return Number(body.data[0][0]);
 }
@@ -357,7 +380,15 @@ function startSpectate() {
 		settledAt: null,
 		attachedAt: null,
 		error: null,
+		// Set by cleanup, separately from settledAt (F-30): closing
+		// the stream must not rewrite the run's own timeline — a
+		// transport failure before settlement stays recorded.
+		closed: false,
 	};
+	// The stream is abortable (F-32): cleanup stops the attach loop
+	// and the reader, so nothing here keeps the process alive after
+	// the finally has written the proof.
+	const controller = new AbortController();
 	let markAttached;
 	const attached = new Promise((resolve) => {
 		markAttached = resolve;
@@ -377,7 +408,7 @@ function startSpectate() {
 		}
 		const inProgress = !kinds.has('turn_ended');
 		state.frames.push({ at: Date.now(), inProgress });
-		if (!state.settledAt) {
+		if (!state.settledAt && !state.closed) {
 			if (state.frames.length > 1) state.liveFrames += 1;
 			if (inProgress) state.sawInProgress = true;
 		}
@@ -387,10 +418,11 @@ function startSpectate() {
 			// The instance does not exist until the delivery's first
 			// commit: retry the attach until the gateway streams.
 			let response = null;
-			for (let i = 0; i < 240 && !response; i++) {
+			for (let i = 0; i < 240 && !response && !controller.signal.aborted; i++) {
 				try {
 					const attempt = await fetch(`${BASE}/agents/${AGENT}/${SESSION}`, {
 						headers: { accept: 'text/event-stream' },
+						signal: controller.signal,
 					});
 					if (attempt.ok && attempt.body) {
 						response = attempt;
@@ -399,11 +431,14 @@ function startSpectate() {
 						await sleep(250);
 					}
 				} catch {
+					if (controller.signal.aborted) break;
 					await sleep(250);
 				}
 			}
 			if (!response) {
-				state.error = 'spectate never attached (instance never streamed)';
+				if (!controller.signal.aborted) {
+					state.error = 'spectate never attached (instance never streamed)';
+				}
 				markAttached();
 				return;
 			}
@@ -424,13 +459,21 @@ function startSpectate() {
 				}
 			}
 		} catch (err) {
-			// The stream ends when the host stops; an abort at cleanup
-			// is expected and is not a spectate failure.
-			if (!state.settledAt) state.error = String(err?.message ?? err);
+			// The stream ends when the host stops or cleanup aborts
+			// it; only a failure while the run was live is recorded.
+			if (!state.closed) state.error = String(err?.message ?? err);
 			markAttached();
 		}
 	})();
-	return { state, run, attached };
+	return {
+		state,
+		run,
+		attached,
+		stop: () => {
+			state.closed = true;
+			controller.abort();
+		},
+	};
 }
 
 // ---------------------------------------------------------------------
@@ -572,10 +615,10 @@ try {
 		appendFileSync(join(sessionDir, 'worker.log'), d),
 	);
 
-	await waitForGateway();
+	await withDeadline(waitForGateway());
 	proof.legs.hostBoot = { ok: true, gateway: BASE, root: HOST_ROOT };
 
-	const before = await ledgerCounts(SID);
+	const before = await withDeadline(ledgerCounts(SID));
 	proof.legs.ledgerBefore = before;
 	assert(
 		before.graphs === 0 && before.transitions === 0,
@@ -663,12 +706,19 @@ try {
 		existsSync(join(journalDir, 'journal.log')),
 		`no host journal at ${journalDir}`,
 	);
-	let journal = journalCommits(journalDir);
-	for (let i = 0; i < 30 && (journal.tornTail || journal.commits.length === 0); i++) {
-		await sleep(500);
-		journal = journalCommits(journalDir);
-	}
-	const { commits, tornTail } = journal;
+	const pollJournal = (async () => {
+		let read = journalCommits(journalDir);
+		for (
+			let i = 0;
+			i < 30 && (read.tornTail || read.commits.length === 0);
+			i++
+		) {
+			await sleep(500);
+			read = journalCommits(journalDir);
+		}
+		return read;
+	})();
+	const { commits, tornTail } = await withDeadline(pollJournal);
 	const kinds = [
 		...new Set(commits.flatMap((c) => c.entries.map((e) => e.kind))),
 	];
@@ -758,24 +808,32 @@ try {
 	// (F-18): SIGTERM, a bounded wait for exit, then SIGKILL — and
 	// the stub close cannot hang on the host's keep-alive sockets.
 	clearTimeout(timeoutId);
-	if (spectate?.state && spectate.state.settledAt === null) {
-		spectate.state.settledAt = Date.now();
-	}
-	const exits = [worker, host]
-		.filter((child) => child?.pid)
-		.map(
-			(child) =>
-				new Promise((resolve) => {
-					child.once('exit', resolve);
-					setTimeout(resolve, 5000);
-				}),
-		);
-	for (const child of [worker, host]) {
+	// Stop the spectate stream first (F-32), via its own closed flag
+	// (F-30) — the run's settledAt timeline is never rewritten here.
+	try {
+		spectate?.stop();
+	} catch {}
+	// Only children that have not exited are signalled (F-29): a
+	// group signal aimed at an exited child's pid could reach a
+	// reused process group. Exited state is tracked from the exit
+	// events themselves; the residual race is the same one the
+	// local adapter carries (run-mission.mjs F-18 pattern).
+	const live = [worker, host].filter(
+		(child) => child?.pid && child.exitCode === null && !child.killed,
+	);
+	const exits = live.map(
+		(child) =>
+			new Promise((resolve) => {
+				child.once('exit', resolve);
+				setTimeout(resolve, 5000);
+			}),
+	);
+	for (const child of live) {
 		try {
-			if (child?.pid) process.kill(-child.pid, 'SIGTERM');
+			process.kill(-child.pid, 'SIGTERM');
 		} catch {
 			try {
-				child?.kill('SIGTERM');
+				child.kill('SIGTERM');
 			} catch {}
 		}
 	}
@@ -783,10 +841,12 @@ try {
 		Promise.all(exits),
 		sleep(6000),
 	]);
-	for (const child of [worker, host]) {
-		try {
-			if (child?.pid) process.kill(-child.pid, 'SIGKILL');
-		} catch {}
+	for (const child of live) {
+		if (child.exitCode === null) {
+			try {
+				process.kill(-child.pid, 'SIGKILL');
+			} catch {}
+		}
 	}
 	if (stub) {
 		stub.server.closeAllConnections?.();
