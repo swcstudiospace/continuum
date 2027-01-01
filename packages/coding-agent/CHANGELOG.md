@@ -41,6 +41,7 @@
 
 ### Fixed
 
+- Ctrl+C pressed just as a program starts in a terminal command or named service no longer ends the whole command when the program handles the interrupt itself, as a REPL or an editor does.
 - `continuum update` on a source checkout now tells you to run `git pull && bun setup` instead of installing an upstream release.
 - `/review pr://<N>` now reviews that PR in the checkout's repository, and `/review` accepts `pr://` references on GitHub Enterprise hosts ([#24054](https://github.com/can1357/oh-my-pi/pull/24054) by [@pwagland](https://github.com/pwagland)).
 - In Spotlight experiment sessions, secrets used in tool calls no longer reach the search-ranking model, even when secret masking is disabled ([#23878](https://github.com/can1357/oh-my-pi/pull/23878)).

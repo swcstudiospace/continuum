@@ -73,7 +73,7 @@ use std::{
 
 use bstr::{BString, ByteSlice};
 use continuum_builtins::extras::SpeechHost;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -288,19 +288,23 @@ pub struct Children(Arc<ChildrenState>);
 #[derive(Default)]
 struct ChildrenState {
 	/// A run is in flight.
-	active: AtomicBool,
+	active:   AtomicBool,
+	/// Held while an external is being started ([`SpawnObserver::starting`]).
+	starting: Mutex<()>,
 	/// Live pids in spawn order, each with whether it runs in a detached
 	/// (`nohup`) tree.
-	pids:   Mutex<Vec<(u32, Lineage)>>,
+	pids:     Mutex<Vec<(u32, Lineage)>>,
 }
 
 impl Children {
 	/// Pids of the live externals spawned by the run in flight, in spawn
-	/// order; empty while no run is in flight.
+	/// order; empty while no run is in flight. A program being started as this
+	/// is called is waited for, so one already running is never missed.
 	pub fn pids(&self) -> Vec<i32> {
 		if !self.0.active.load(Ordering::Acquire) {
 			return Vec::new();
 		}
+		let _started = self.0.starting.lock();
 		self
 			.0
 			.pids
@@ -332,6 +336,10 @@ impl Children {
 }
 
 impl SpawnObserver for Children {
+	fn starting(&self) -> MutexGuard<'_, ()> {
+		self.0.starting.lock()
+	}
+
 	fn spawned(&self, pid: u32, lineage: Lineage) {
 		self.0.pids.lock().push((pid, lineage));
 	}
@@ -1415,6 +1423,24 @@ mod tests {
 			output_decoding: None,
 		})
 		.unwrap()
+	}
+
+	/// A terminal can signal a program before its spawn returns; whoever asks
+	/// what is running then must not be told "nothing".
+	#[test]
+	fn a_program_being_started_is_waited_for_not_missed() {
+		let children = Children::default();
+		children.set_active(true);
+		let starting = children.starting();
+		let reader = std::thread::spawn({
+			let children = children.clone();
+			move || children.pids()
+		});
+		std::thread::sleep(std::time::Duration::from_millis(50));
+		assert!(!reader.is_finished(), "the reader waits while a program is starting");
+		children.spawned(42, Default::default());
+		drop(starting);
+		assert_eq!(reader.join().unwrap(), vec![42]);
 	}
 
 	/// A command's outcome and its stdout and stderr, read through pipes on
