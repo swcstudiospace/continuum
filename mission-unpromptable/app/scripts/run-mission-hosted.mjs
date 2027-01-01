@@ -776,17 +776,35 @@ try {
 		`no live frame arrived before settlement (frames: ${spectate.state.frames.length})`,
 	);
 
-	// The ledger leg: the outbox relays off the session's effect path,
-	// so poll until the session's rows land (or the proof fails).
-	const pollLedger = (async () => {
-		let counts = await ledgerCounts(SID);
-		for (let i = 0; i < 30 && counts.transitions === 0; i++) {
-			await sleep(2000);
-			counts = await ledgerCounts(SID);
+	// The ledger leg: the outbox relays off the session's effect
+	// path, one ledger write per journal commit, so it drains
+	// BEHIND the session. The leg waits for the drain to finish —
+	// the outbox cursor reaching the journal's final commit —
+	// before counting. Asserting on a mid-drain snapshot would
+	// under-report the relay, and shutting the host down mid-drain
+	// (the finally below) would truncate it for real.
+	const lastSeq = commits.length > 0 ? commits[commits.length - 1].seq : -1;
+	const cursorFile = join(journalDir, 'outbox.cursor');
+	const pollDrain = (async () => {
+		let cursor = -1;
+		for (let i = 0; i < 120; i++) {
+			try {
+				cursor = Number(readFileSync(cursorFile, 'utf8').trim());
+			} catch {
+				cursor = -1;
+			}
+			if (cursor >= lastSeq) break;
+			await sleep(500);
 		}
-		return counts;
+		return cursor;
 	})();
-	const after = await withDeadline(pollLedger);
+	const drainedCursor = await withDeadline(pollDrain);
+	proof.legs.outbox = { cursor: drainedCursor, lastSeq };
+	assert(
+		drainedCursor >= lastSeq,
+		`the outbox did not drain: cursor ${drainedCursor}, journal last seq ${lastSeq}`,
+	);
+	const after = await withDeadline(ledgerCounts(SID));
 	proof.legs.ledgerAfter = after;
 	assert(
 		after.graphs >= 1,
