@@ -285,6 +285,11 @@ pub enum SessionError {
 #[derive(Clone, Default)]
 pub struct Children(Arc<ChildrenState>);
 
+/// How long a reader of the live list waits for a program being started. A
+/// start takes milliseconds; one that hangs (an unresponsive filesystem) must
+/// not hang the reader with it.
+const START_WAIT: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
 struct ChildrenState {
 	/// A run is in flight.
@@ -299,12 +304,14 @@ struct ChildrenState {
 impl Children {
 	/// Pids of the live externals spawned by the run in flight, in spawn
 	/// order; empty while no run is in flight. A program being started as this
-	/// is called is waited for, so one already running is never missed.
+	/// is called is waited for ([`START_WAIT`] at most), so one already running
+	/// is not missed.
 	pub fn pids(&self) -> Vec<i32> {
+		let _started = self.0.starting.try_lock_for(START_WAIT);
+		// Read after the wait: the run may have ended during it.
 		if !self.0.active.load(Ordering::Acquire) {
 			return Vec::new();
 		}
-		let _started = self.0.starting.lock();
 		self
 			.0
 			.pids
