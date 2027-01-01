@@ -152,16 +152,29 @@ function crc32(bytes) {
 	);
 }
 
-/** One journal's commits, CRCs verified; a torn final frame ends the read. */
+/**
+ * One journal's commits, CRCs verified. Returns the commits and
+ * whether the tail is torn: trailing bytes that are neither a clean
+ * end nor the journal's own all-zero end mark. The proof asserts on
+ * the flag — a torn tail is an anomaly once the turn has settled,
+ * never something to silently read past (F-8).
+ */
 function journalCommits(dir) {
 	const bytes = readFileSync(join(dir, 'journal.log'));
 	const found = [];
+	let tornTail = false;
 	const step = (offset) => {
 		if (offset === bytes.length) return;
 		if (bytes.subarray(offset).every((byte) => byte === 0)) return;
-		if (offset + 12 > bytes.length) return;
+		if (offset + 12 > bytes.length) {
+			tornTail = true;
+			return;
+		}
 		const size = bytes.readUInt32BE(offset);
-		if (offset + 12 + size > bytes.length) return;
+		if (offset + 12 + size > bytes.length) {
+			tornTail = true;
+			return;
+		}
 		const lengthBytes = bytes.subarray(offset, offset + 4);
 		const payload = bytes.subarray(offset + 12, offset + 12 + size);
 		if (crc32(lengthBytes) !== bytes.readUInt32BE(offset + 4)) {
@@ -174,13 +187,22 @@ function journalCommits(dir) {
 		step(offset + 12 + size);
 	};
 	step(0);
-	return found;
+	return { commits: found, tornTail };
 }
 
-/** One Databend count query; the password is read per call, never kept. */
+/**
+ * One Databend count query; the password is read per call, never
+ * kept. The endpoint is the estate's own loopback route: the relay
+ * env's SI_DATABEND_URL when the file names one (the same trust
+ * basis the host itself runs on), else the documented default.
+ * The graph id is validated against its derived charset before it
+ * is interpolated (F-9): it is base32 over a SHA-256, 'i-' prefixed,
+ * and nothing else may reach the SQL.
+ */
+let databendUrl = DATABEND_URL;
 async function databendCount(sql) {
 	const password = readFileSync(PASS_FILE, 'utf8').trim();
-	const response = await fetch(`${DATABEND_URL}/v1/query`, {
+	const response = await fetch(`${databendUrl}/v1/query`, {
 		method: 'POST',
 		headers: {
 			'content-type': 'application/json',
@@ -197,6 +219,9 @@ async function databendCount(sql) {
 }
 
 async function ledgerCounts(sid) {
+	if (!/^i-[a-z2-7]+$/.test(sid)) {
+		fail(`refusing to query the ledger for an underived graph id: ${sid}`);
+	}
 	const [graphs, transitions, receipts] = await Promise.all([
 		databendCount(
 			`SELECT count() FROM kanbanos_bridge.continuum_graphs WHERE graph_id = '${sid}'`,
@@ -226,52 +251,91 @@ async function waitForGateway(attempts = 90) {
 }
 
 async function deliver(attempts = 60) {
+	// One requestId for every attempt (F-5): the host answers a
+	// repeated requestId with the original submission instead of
+	// running a second turn, so a retry after a lost or malformed
+	// response can never duplicate the mission in the session.
+	const payload = JSON.stringify({
+		message: MISSION.transmission,
+		requestId: SESSION,
+	});
+	let lastError = null;
 	for (let i = 0; i < attempts; i++) {
-		const response = await fetch(`${BASE}/agents/${AGENT}/${SESSION}`, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ message: MISSION.transmission }),
-		});
-		const body = await response.json().catch(() => ({}));
-		if (response.status === 202 && typeof body.submissionId === 'number') {
-			return body.submissionId;
+		try {
+			const response = await fetch(`${BASE}/agents/${AGENT}/${SESSION}`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: payload,
+			});
+			const body = await response.json().catch(() => ({}));
+			if (response.status === 202 && typeof body.submissionId === 'number') {
+				return body.submissionId;
+			}
+			lastError = new Error(
+				`delivery refused: ${response.status} ${JSON.stringify(body)}`,
+			);
+		} catch (err) {
+			// A transient network error (the gateway still coming up)
+			// is a retry, not a verdict (F-4).
+			lastError = err;
 		}
 		// No worker registered yet (503 runtime_unavailable): wait and
 		// deliver again, as a client of a starting runtime must.
-		if (i === attempts - 1) {
-			fail(`delivery refused: ${response.status} ${JSON.stringify(body)}`);
-		}
-		await sleep(1000);
+		if (i < attempts - 1) await sleep(1000);
 	}
+	throw lastError ?? new Error('delivery never attempted');
 }
 
 async function awaitSettled(submission, spectate) {
+	let lastError = null;
 	for (let i = 0; i < 20; i++) {
-		const response = await fetch(
-			`${BASE}/agents/${AGENT}/${SESSION}/submissions/${submission}?wait=30`,
-		);
-		const body = await response.json().catch(() => ({}));
-		if (response.status === 200) {
-			spectate.settledAt = Date.now();
-			return body;
+		try {
+			const response = await fetch(
+				`${BASE}/agents/${AGENT}/${SESSION}/submissions/${submission}?wait=30`,
+			);
+			const body = await response.json().catch(() => ({}));
+			if (response.status === 200) {
+				spectate.settledAt = Date.now();
+				return body;
+			}
+			lastError = new Error(
+				`settlement poll answered ${response.status}: ${JSON.stringify(body)}`,
+			);
+		} catch (err) {
+			// One transient error must not kill a long-poll (F-4).
+			lastError = err;
+			await sleep(1000);
 		}
 	}
-	fail('the submission never settled');
+	throw lastError ?? new Error('the submission never settled');
 }
 
 /**
  * Live spectate: subscribe to the instance's SSE feed and record the
  * frames that arrive while the run is in flight. The first frame is
  * the view at attach; later frames are live commits.
+ *
+ * The leg is asserted on what the frames SHOW, not on poll timing
+ * (F-3): a frame whose view holds no `turn_ended` entry is the
+ * session observed mid-run, and the assertion requires one such
+ * frame received before settlement was observed, plus at least one
+ * further live frame. A stream that only ever shows the settled
+ * state (attached too late) fails the leg honestly instead of
+ * passing on a snapshot.
  */
 function startSpectate() {
 	const state = {
 		frames: [],
 		liveFrames: 0,
+		sawInProgress: false,
 		settledAt: null,
 		attachedAt: null,
 		error: null,
 	};
+	let markAttached;
+	const attached = new Promise((resolve) => {
+		markAttached = resolve;
+	});
 	const run = (async () => {
 		try {
 			const response = await fetch(`${BASE}/agents/${AGENT}/${SESSION}`, {
@@ -279,9 +343,11 @@ function startSpectate() {
 			});
 			if (!response.ok || !response.body) {
 				state.error = `spectate refused: ${response.status}`;
+				markAttached();
 				return;
 			}
 			state.attachedAt = Date.now();
+			markAttached();
 			const reader = response.body.getReader();
 			const decoder = new TextDecoder();
 			let text = '';
@@ -295,9 +361,11 @@ function startSpectate() {
 					text = text.slice(cut + 2);
 					if (!frame.startsWith('event:')) continue;
 					const at = Date.now();
-					state.frames.push({ frame: frame.slice(0, 200), at });
-					if (state.frames.length > 1 && !state.settledAt) {
-						state.liveFrames += 1;
+					const inProgress = !frame.includes('turn_ended');
+					state.frames.push({ at, inProgress });
+					if (!state.settledAt) {
+						if (state.frames.length > 1) state.liveFrames += 1;
+						if (inProgress) state.sawInProgress = true;
 					}
 				}
 			}
@@ -305,9 +373,10 @@ function startSpectate() {
 			// The stream ends when the host stops; an abort at cleanup
 			// is expected and is not a spectate failure.
 			if (!state.settledAt) state.error = String(err?.message ?? err);
+			markAttached();
 		}
 	})();
-	return { state, run };
+	return { state, run, attached };
 }
 
 // ---------------------------------------------------------------------
@@ -334,12 +403,27 @@ let host;
 let worker;
 let stub;
 let spectate;
+let timeoutId;
 try {
+	// The run deadline rejects a promise the long operations race
+	// (F-1/F-2/F-13): a timeout is an ordinary failure through the
+	// finally cleanup — children are killed, the proof file is
+	// written — never a process.exit that orphans the detached host.
+	const deadline = new Promise((_, reject) => {
+		timeoutId = setTimeout(
+			() => reject(new Error(`hosted run timed out after ${RUN_TIMEOUT_MS}ms`)),
+			RUN_TIMEOUT_MS,
+		);
+	});
+	deadline.catch(() => {});
+	const withDeadline = (promise) => Promise.race([promise, deadline]);
+
 	if (!existsSync(HOST_BIN)) fail(`SI_HOST_BIN is not a file: ${HOST_BIN}`);
 	const relayEnv = readEnvFile(RELAY_ENV);
 	for (const key of ['SI_DATABEND_URL', 'SI_NATS_URL']) {
 		if (!relayEnv[key]) fail(`the relay env names no ${key}: ${RELAY_ENV}`);
 	}
+	if (relayEnv.SI_DATABEND_URL) databendUrl = relayEnv.SI_DATABEND_URL;
 
 	writeFileSync(
 		join(sessionDir, 'mission.json'),
@@ -375,7 +459,10 @@ try {
 	});
 	const stubPort = stub.server.address().port;
 
-	const socketPath = join(tmpdir(), `si-mip-${process.pid}.sock`);
+	// A random socket name (F-12): the worker shows its token to
+	// whatever accepts its connection at this path, so the path must
+	// not be predictable from the driver's pid.
+	const socketPath = join(tmpdir(), `si-mip-${randomUUID()}.sock`);
 	const workerToken = randomUUID();
 	const hostLog = join(sessionDir, 'host.log');
 	const hostEnv = {
@@ -449,19 +536,15 @@ try {
 		tokensOut: 0,
 	});
 
-	const timeout = setTimeout(() => {
-		console.error(`hosted run timed out after ${RUN_TIMEOUT_MS}ms`);
-		process.exit(2);
-	}, RUN_TIMEOUT_MS);
-
-	const submission = await deliver();
+	const submission = await withDeadline(deliver());
 	proof.legs.delivery = { ok: true, submission };
 
 	// Spectate attaches the moment the journal exists (the delivery's
-	// first commit), before the turn's commits land.
+	// first commit), before the turn's commits land; attachment is
+	// awaited so the feed is live before settlement is polled.
 	spectate = startSpectate();
-	const settled = await awaitSettled(submission, spectate.state);
-	clearTimeout(timeout);
+	await withDeadline(spectate.attached);
+	const settled = await withDeadline(awaitSettled(submission, spectate.state));
 	proof.legs.settlement = settled;
 	assert(
 		settled.status === 'done',
@@ -504,31 +587,41 @@ try {
 		tokenNote: 'synthetic — stub counting rule, see stub-server.mjs',
 	});
 
-	// The host journal: the session's own record, CRCs verified.
+	// The host journal: the session's own record, CRCs verified, and
+	// no torn tail once the turn has settled (F-8).
+	await sleep(250);
 	const journalDir = join(HOST_ROOT, SID);
 	assert(
 		existsSync(join(journalDir, 'journal.log')),
 		`no host journal at ${journalDir}`,
 	);
-	const commits = journalCommits(journalDir);
+	const { commits, tornTail } = journalCommits(journalDir);
 	const kinds = [
 		...new Set(commits.flatMap((c) => c.entries.map((e) => e.kind))),
 	];
-	proof.legs.journal = { commits: commits.length, kinds, dir: journalDir };
+	proof.legs.journal = { commits: commits.length, kinds, dir: journalDir, tornTail };
 	assert(commits.length > 0, 'the host journal holds no commits');
+	assert(!tornTail, 'the host journal ends in a torn frame after settlement');
 
-	// Live spectate: frames past the attach view, received before the
-	// submission settled.
+	// Live spectate (F-3): the feed must have shown the session
+	// mid-run — a frame with no turn_ended entry — before settlement
+	// was observed, with at least one further live frame after the
+	// attach view.
 	await sleep(500);
 	proof.legs.spectate = {
 		attachedAt: spectate.state.attachedAt,
 		frames: spectate.state.frames.length,
 		liveFrames: spectate.state.liveFrames,
+		sawInProgress: spectate.state.sawInProgress,
 		error: spectate.state.error,
 	};
 	assert(
 		spectate.state.attachedAt !== null,
 		`the spectate stream never attached: ${String(spectate.state.error)}`,
+	);
+	assert(
+		spectate.state.sawInProgress,
+		'the spectate feed never showed the session mid-run (attached too late?)',
 	);
 	assert(
 		spectate.state.liveFrames >= 1,
@@ -537,11 +630,15 @@ try {
 
 	// The ledger leg: the outbox relays off the session's effect path,
 	// so poll until the session's rows land (or the proof fails).
-	let after = await ledgerCounts(SID);
-	for (let i = 0; i < 30 && after.transitions === 0; i++) {
-		await sleep(2000);
-		after = await ledgerCounts(SID);
-	}
+	const pollLedger = (async () => {
+		let counts = await ledgerCounts(SID);
+		for (let i = 0; i < 30 && counts.transitions === 0; i++) {
+			await sleep(2000);
+			counts = await ledgerCounts(SID);
+		}
+		return counts;
+	})();
+	const after = await withDeadline(pollLedger);
 	proof.legs.ledgerAfter = after;
 	assert(
 		after.graphs >= 1,
@@ -581,19 +678,14 @@ try {
 	console.error(JSON.stringify({ proof }, null, 2));
 	process.exitCode = 1;
 } finally {
-	writeFileSync(
-		join(sessionDir, 'hosted-proof.json'),
-		JSON.stringify(proof, null, 2),
-	);
-	appendLog({
-		ts: new Date().toISOString(),
-		session: SESSION,
-		type: 'session_disposed',
-		note: 'log retained — the trophy survives the machine',
-	});
-	try {
-		spectate?.state && (spectate.state.settledAt = spectate.state.settledAt ?? Date.now());
-	} catch {}
+	// Cleanup is ordered and guarded (F-10): the timer dies first,
+	// the children are terminated next, and the record writes come
+	// last — each in its own guard, so a failed write can never
+	// orphan the detached host or worker.
+	clearTimeout(timeoutId);
+	if (spectate?.state && spectate.state.settledAt === null) {
+		spectate.state.settledAt = Date.now();
+	}
 	for (const child of [worker, host]) {
 		try {
 			if (child?.pid) process.kill(-child.pid, 'SIGTERM');
@@ -608,4 +700,18 @@ try {
 	}
 	// Give the host a moment to stop before the process exits.
 	await sleep(1500);
+	try {
+		writeFileSync(
+			join(sessionDir, 'hosted-proof.json'),
+			JSON.stringify(proof, null, 2),
+		);
+	} catch {}
+	try {
+		appendLog({
+			ts: new Date().toISOString(),
+			session: SESSION,
+			type: 'session_disposed',
+			note: 'log retained — the trophy survives the machine',
+		});
+	} catch {}
 }

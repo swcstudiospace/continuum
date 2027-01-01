@@ -104,10 +104,11 @@ const finished = () => ({ signals: [], stateWrites: [], data: {}, metadata: null
 
 // The verdict append, under the same confinement as the local agent
 // (src/agents/mission.ts): the target must resolve inside the app
-// sessions tree on REAL paths, its parent must already exist, and the
-// final component must not be a symlink. A failed confinement skips
-// the append — the verdict still returns to the host as the tool
-// result, exactly as on the local path.
+// sessions tree on REAL paths, and its parent must already exist —
+// a target failing those checks is skipped, and the verdict still
+// returns to the host as the tool result. A SYMLINKED final component
+// fails closed with a throw, exactly as mission.ts throws: the tool
+// call errors rather than writing through a planted link.
 function appendVerdict(verdict) {
 	const file = process.env.MIP_VERDICT_FILE;
 	if (!file) return;
@@ -274,8 +275,13 @@ function drain() {
 	// never an unhandled rejection: the host is owed a reply either way.
 	void handle(frame).catch((error) => {
 		console.error(`[worker] a handler failed: ${String(error)}`);
-		if (typeof frame.id === 'string' && frame.type !== 'result') {
-			replyError(frame.id, 'internal_error', String(error));
+		// handle() normalizes ids with String(); the error path does
+		// the same (F-6), so a numeric-id frame still gets its reply.
+		if (
+			(typeof frame.id === 'string' || typeof frame.id === 'number') &&
+			frame.type !== 'result'
+		) {
+			replyError(String(frame.id), 'internal_error', String(error));
 		}
 	});
 	drain();
