@@ -201,6 +201,16 @@ function journalCommits(dir) {
  */
 let databendUrl = DATABEND_URL;
 async function databendCount(sql) {
+	// The estate password goes only to a loopback http endpoint or
+	// an https one (F-21): anything else is refused before the
+	// Authorization header is ever built.
+	const url = new URL(databendUrl);
+	const loopback = ['127.0.0.1', '::1', '[::1]', 'localhost'].includes(
+		url.hostname,
+	);
+	if (!(url.protocol === 'https:' || (url.protocol === 'http:' && loopback))) {
+		fail(`refusing to send the ledger credential to ${url.protocol}//${url.host}`);
+	}
 	const password = readFileSync(PASS_FILE, 'utf8').trim();
 	const response = await fetch(`${databendUrl}/v1/query`, {
 		method: 'POST',
@@ -310,18 +320,34 @@ async function awaitSettled(submission, spectate) {
 	throw lastError ?? new Error('the submission never settled');
 }
 
+/** Every `kind` string anywhere in a parsed SSE view payload. */
+function collectKinds(value, into = new Set()) {
+	if (Array.isArray(value)) {
+		for (const item of value) collectKinds(item, into);
+	} else if (value && typeof value === 'object') {
+		for (const [key, item] of Object.entries(value)) {
+			if (key === 'kind' && typeof item === 'string') into.add(item);
+			else collectKinds(item, into);
+		}
+	}
+	return into;
+}
+
 /**
  * Live spectate: subscribe to the instance's SSE feed and record the
  * frames that arrive while the run is in flight. The first frame is
  * the view at attach; later frames are live commits.
  *
- * The leg is asserted on what the frames SHOW, not on poll timing
- * (F-3): a frame whose view holds no `turn_ended` entry is the
+ * Attachment starts BEFORE delivery and retries until the instance
+ * exists (F-14), so the feed is live from the delivery's first
+ * commit. The leg is asserted on what the frames SHOW, not on poll
+ * timing (F-3): a frame whose parsed view holds no `turn_ended`
+ * entry kind (F-15 — structural, never a substring test) is the
  * session observed mid-run, and the assertion requires one such
  * frame received before settlement was observed, plus at least one
  * further live frame. A stream that only ever shows the settled
- * state (attached too late) fails the leg honestly instead of
- * passing on a snapshot.
+ * state fails the leg honestly instead of passing on a snapshot.
+ * Frames split on LF or CRLF blank lines, per the SSE spec (F-16).
  */
 function startSpectate() {
 	const state = {
@@ -336,13 +362,48 @@ function startSpectate() {
 	const attached = new Promise((resolve) => {
 		markAttached = resolve;
 	});
+	const noteFrame = (frame) => {
+		const dataLine = frame
+			.split(/\r?\n/)
+			.find((line) => line.startsWith('data:'));
+		if (!dataLine) return;
+		let kinds = new Set();
+		try {
+			kinds = collectKinds(JSON.parse(dataLine.slice(5).trim()));
+		} catch {
+			// An unparseable frame shows nothing; it is not evidence
+			// for either side of the leg.
+			return;
+		}
+		const inProgress = !kinds.has('turn_ended');
+		state.frames.push({ at: Date.now(), inProgress });
+		if (!state.settledAt) {
+			if (state.frames.length > 1) state.liveFrames += 1;
+			if (inProgress) state.sawInProgress = true;
+		}
+	};
 	const run = (async () => {
 		try {
-			const response = await fetch(`${BASE}/agents/${AGENT}/${SESSION}`, {
-				headers: { accept: 'text/event-stream' },
-			});
-			if (!response.ok || !response.body) {
-				state.error = `spectate refused: ${response.status}`;
+			// The instance does not exist until the delivery's first
+			// commit: retry the attach until the gateway streams.
+			let response = null;
+			for (let i = 0; i < 240 && !response; i++) {
+				try {
+					const attempt = await fetch(`${BASE}/agents/${AGENT}/${SESSION}`, {
+						headers: { accept: 'text/event-stream' },
+					});
+					if (attempt.ok && attempt.body) {
+						response = attempt;
+					} else {
+						await attempt.text().catch(() => {});
+						await sleep(250);
+					}
+				} catch {
+					await sleep(250);
+				}
+			}
+			if (!response) {
+				state.error = 'spectate never attached (instance never streamed)';
 				markAttached();
 				return;
 			}
@@ -355,18 +416,11 @@ function startSpectate() {
 				const { done, value } = await reader.read();
 				if (done) break;
 				text += decoder.decode(value, { stream: true });
-				let cut;
-				while ((cut = text.indexOf('\n\n')) >= 0) {
-					const frame = text.slice(0, cut);
-					text = text.slice(cut + 2);
-					if (!frame.startsWith('event:')) continue;
-					const at = Date.now();
-					const inProgress = !frame.includes('turn_ended');
-					state.frames.push({ at, inProgress });
-					if (!state.settledAt) {
-						if (state.frames.length > 1) state.liveFrames += 1;
-						if (inProgress) state.sawInProgress = true;
-					}
+				let match;
+				while ((match = /\r?\n\r?\n/.exec(text)) !== null) {
+					const frame = text.slice(0, match.index);
+					text = text.slice(match.index + match[0].length);
+					if (frame.startsWith('event:')) noteFrame(frame);
 				}
 			}
 		} catch (err) {
@@ -480,6 +534,13 @@ try {
 	hostEnv['OPENAI' + '_API_KEY'] = stubKey;
 	host = spawn(HOST_BIN, ['start'], { env: hostEnv, detached: true });
 	const hostOut = [];
+	// A spawn failure arrives as an 'error' event, not a throw
+	// (F-17): record it and let the run fail through the guarded
+	// cleanup instead of crashing outside it.
+	host.on('error', (err) => {
+		hostOut.push(`spawn error: ${String(err?.message ?? err)}`);
+		appendFileSync(hostLog, `spawn error: ${String(err?.message ?? err)}\n`);
+	});
 	host.stdout.on('data', (d) => {
 		hostOut.push(String(d));
 		appendFileSync(hostLog, d);
@@ -497,6 +558,12 @@ try {
 			MIP_VERDICT_FILE: join(sessionDir, 'verdicts.jsonl'),
 		},
 		detached: true,
+	});
+	worker.on('error', (err) => {
+		appendFileSync(
+			join(sessionDir, 'worker.log'),
+			`spawn error: ${String(err?.message ?? err)}\n`,
+		);
 	});
 	worker.stdout.on('data', (d) =>
 		appendFileSync(join(sessionDir, 'worker.log'), d),
@@ -536,13 +603,12 @@ try {
 		tokensOut: 0,
 	});
 
+	// Spectate starts BEFORE delivery and retries its attach until
+	// the instance exists (F-14), so the feed is live from the
+	// delivery's first commit, not racing the turn after the fact.
+	spectate = startSpectate();
 	const submission = await withDeadline(deliver());
 	proof.legs.delivery = { ok: true, submission };
-
-	// Spectate attaches the moment the journal exists (the delivery's
-	// first commit), before the turn's commits land; attachment is
-	// awaited so the feed is live before settlement is polled.
-	spectate = startSpectate();
 	await withDeadline(spectate.attached);
 	const settled = await withDeadline(awaitSettled(submission, spectate.state));
 	proof.legs.settlement = settled;
@@ -588,14 +654,21 @@ try {
 	});
 
 	// The host journal: the session's own record, CRCs verified, and
-	// no torn tail once the turn has settled (F-8).
-	await sleep(250);
+	// no torn tail once the turn has settled (F-8). The read polls
+	// (F-23): the final commit's flush can lag settlement, so a
+	// single early read must not fail a healthy run on a torn tail
+	// that is only a write in flight.
 	const journalDir = join(HOST_ROOT, SID);
 	assert(
 		existsSync(join(journalDir, 'journal.log')),
 		`no host journal at ${journalDir}`,
 	);
-	const { commits, tornTail } = journalCommits(journalDir);
+	let journal = journalCommits(journalDir);
+	for (let i = 0; i < 30 && (journal.tornTail || journal.commits.length === 0); i++) {
+		await sleep(500);
+		journal = journalCommits(journalDir);
+	}
+	const { commits, tornTail } = journal;
 	const kinds = [
 		...new Set(commits.flatMap((c) => c.entries.map((e) => e.kind))),
 	];
@@ -681,11 +754,22 @@ try {
 	// Cleanup is ordered and guarded (F-10): the timer dies first,
 	// the children are terminated next, and the record writes come
 	// last — each in its own guard, so a failed write can never
-	// orphan the detached host or worker.
+	// orphan the detached host or worker. Termination escalates
+	// (F-18): SIGTERM, a bounded wait for exit, then SIGKILL — and
+	// the stub close cannot hang on the host's keep-alive sockets.
 	clearTimeout(timeoutId);
 	if (spectate?.state && spectate.state.settledAt === null) {
 		spectate.state.settledAt = Date.now();
 	}
+	const exits = [worker, host]
+		.filter((child) => child?.pid)
+		.map(
+			(child) =>
+				new Promise((resolve) => {
+					child.once('exit', resolve);
+					setTimeout(resolve, 5000);
+				}),
+		);
 	for (const child of [worker, host]) {
 		try {
 			if (child?.pid) process.kill(-child.pid, 'SIGTERM');
@@ -695,11 +779,22 @@ try {
 			} catch {}
 		}
 	}
-	if (stub) {
-		await new Promise((resolve) => stub.server.close(resolve));
+	await Promise.race([
+		Promise.all(exits),
+		sleep(6000),
+	]);
+	for (const child of [worker, host]) {
+		try {
+			if (child?.pid) process.kill(-child.pid, 'SIGKILL');
+		} catch {}
 	}
-	// Give the host a moment to stop before the process exits.
-	await sleep(1500);
+	if (stub) {
+		stub.server.closeAllConnections?.();
+		await Promise.race([
+			new Promise((resolve) => stub.server.close(resolve)),
+			sleep(3000),
+		]);
+	}
 	try {
 		writeFileSync(
 			join(sessionDir, 'hosted-proof.json'),

@@ -253,38 +253,49 @@ async function handle(frame) {
 }
 
 function drain() {
-	if (buffered.length < 4) return;
-	const length = buffered.readUInt32BE(0);
-	if (length > MAX_FRAME_BYTES) {
-		console.error(`[worker] a frame claims ${length} bytes; dropping the connection`);
-		socket?.destroy();
-		return;
-	}
-	if (buffered.length < 4 + length) return;
-	const body = buffered.subarray(4, 4 + length);
-	buffered = buffered.subarray(4 + length);
-	let frame;
-	try {
-		frame = JSON.parse(body.toString('utf8'));
-	} catch {
-		console.error('[worker] a frame was not JSON; dropping the connection');
-		socket?.destroy();
-		return;
-	}
-	// A failure inside a handler is that request's internal_error,
-	// never an unhandled rejection: the host is owed a reply either way.
-	void handle(frame).catch((error) => {
-		console.error(`[worker] a handler failed: ${String(error)}`);
-		// handle() normalizes ids with String(); the error path does
-		// the same (F-6), so a numeric-id frame still gets its reply.
-		if (
-			(typeof frame.id === 'string' || typeof frame.id === 'number') &&
-			frame.type !== 'result'
-		) {
-			replyError(String(frame.id), 'internal_error', String(error));
+	// A loop, not recursion (F-20): a burst of frames coalesced into
+	// one chunk must not grow the stack once per frame.
+	while (buffered.length >= 4) {
+		const length = buffered.readUInt32BE(0);
+		if (length > MAX_FRAME_BYTES) {
+			console.error(`[worker] a frame claims ${length} bytes; dropping the connection`);
+			socket?.destroy();
+			return;
 		}
-	});
-	drain();
+		if (buffered.length < 4 + length) return;
+		const body = buffered.subarray(4, 4 + length);
+		buffered = buffered.subarray(4 + length);
+		let frame;
+		try {
+			frame = JSON.parse(body.toString('utf8'));
+		} catch {
+			console.error('[worker] a frame was not JSON; dropping the connection');
+			socket?.destroy();
+			return;
+		}
+		// A frame that is not a JSON object fails the connection, not
+		// the process (F-19): handle() and the error path both
+		// dereference frame.id, so anything else is dropped here,
+		// the way the host closes such a connection too (WORKER.md).
+		if (!frame || typeof frame !== 'object' || Array.isArray(frame)) {
+			console.error('[worker] a frame was not a JSON object; dropping the connection');
+			socket?.destroy();
+			return;
+		}
+		// A failure inside a handler is that request's internal_error,
+		// never an unhandled rejection: the host is owed a reply either way.
+		void handle(frame).catch((error) => {
+			console.error(`[worker] a handler failed: ${String(error)}`);
+			// handle() normalizes ids with String(); the error path does
+			// the same (F-6), so a numeric-id frame still gets its reply.
+			if (
+				(typeof frame.id === 'string' || typeof frame.id === 'number') &&
+				frame.type !== 'result'
+			) {
+				replyError(String(frame.id), 'internal_error', String(error));
+			}
+		});
+	}
 }
 
 function connect() {
