@@ -57,6 +57,7 @@ packages/ai/test/.temp-images/
 .opencode/
 .worktrees/
 .worktree/
+.gsd/
 compaction-results/
 changes/
 __pycache__/
