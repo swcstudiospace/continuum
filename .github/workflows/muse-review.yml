@@ -445,8 +445,10 @@ jobs:
           # once REVIEWER_REF points at a driver commit that reads these.
           # QWEN_AUTH_JSON is consumed by its own install step above.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
-          # The ai-security stage opts into the same chain so an exhausted
-          # Muse does not fail it.
+          # The pinned REVIEWER_REF (cf1de382) honors this variable: the
+          # ai-security stage joins the same review hierarchy, falls back
+          # to Claude/DeepSeek/etc. when Muse is exhausted, and fails only
+          # when every hierarchy leg fails.
           MUSE_SECURITY_AI_HIERARCHY: "on"
           # Model ids are deliberately not set here: the pinned driver carries
           # the same defaults (claude-haiku-5-5, deepseek-v4-flash-vision-exp,

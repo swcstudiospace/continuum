@@ -4837,13 +4837,15 @@ export class WorkerCore {
 	}
 
 	/**
-	 * Inline counterpart of `Worker.terminate()`: stop taking messages, abort the active run, dispose the JS runtime,
-	 * and drop the browser connection (a connected core keeps Chrome's debugger attached to the tab), even under a
-	 * close in progress. Resolves once the runtime disposal settles.
+	 * Inline counterpart of `Worker.terminate()`: stop taking messages, abort the active run, drop the browser connection
+	 * (a connected core keeps Chrome's debugger attached to the tab), then dispose the JS runtime, even under a
+	 * close in progress. Disconnecting first keeps the debugger from staying attached if disposal hangs. Resolves once
+	 * the runtime disposal settles.
 	 */
 	async terminate(): Promise<void> {
 		this.#stop();
 		this.#active?.ac.abort(postmortem.markExpectedCleanupError(new ToolAbortError("Tab worker terminated")));
+		if (this.#browser?.connected) void this.#browser.disconnect();
 		const runtime = this.#runtime;
 		try {
 			await runtime?.dispose();
@@ -4854,7 +4856,6 @@ export class WorkerCore {
 		} finally {
 			if (this.#runtime === runtime) this.#runtime = null;
 		}
-		if (this.#browser?.connected) void this.#browser.disconnect();
 	}
 
 	/** Stop taking messages; false when the core had already stopped. */
