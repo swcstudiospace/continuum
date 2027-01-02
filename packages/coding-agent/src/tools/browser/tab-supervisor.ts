@@ -3619,7 +3619,7 @@ async function spawnInlineWorker(): Promise<WorkerHandle> {
 		onExit: () => () => {},
 		async terminate() {
 			terminated = true;
-			await core.terminate();
+			core.terminate();
 		},
 	};
 }

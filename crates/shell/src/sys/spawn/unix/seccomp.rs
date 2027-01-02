@@ -335,26 +335,47 @@ pub(crate) fn supported() -> bool {
 			&& std::fs::read_to_string("/proc/sys/kernel/osrelease")
 				.is_ok_and(|release| kernel_at_least(&release, MIN_KERNEL))
 			&& user_notifications_available()
-			// Nested seccomp user-notification tracking is unsupported:
-			// installing a filter under an active one fails and the tree
-			// runs untracked, so preload hooks take over instead.
-			&& !process_has_seccomp_filter()
+			// A thread already under a user-notification listener cannot add
+			// another (`EBUSY`); probe on a throwaway thread so ordinary
+			// container seccomp profiles still track and the caller's filter
+			// state is untouched. Without a listener, preload hooks take over.
+			&& can_install_listener()
 	});
 	*SUPPORTED
 }
 
-/// Whether this process already runs under a seccomp filter: the `Seccomp:`
-/// mode in `/proc/self/status` is non-zero.
-fn process_has_seccomp_filter() -> bool {
-	std::fs::read_to_string("/proc/self/status")
-		.ok()
-		.and_then(|status| {
-			status
-				.lines()
-				.find_map(|line| line.strip_prefix("Seccomp:"))
-				.and_then(|mode| mode.trim().parse::<u32>().ok())
+/// Whether a seccomp user-notification listener can be installed here.
+/// Runs the probe on a throwaway thread whose test filter dies with it.
+fn can_install_listener() -> bool {
+	std::thread::Builder::new()
+		.name("continuum-seccomp-probe".to_owned())
+		.stack_size(64 << 10)
+		.spawn(|| {
+			let filter = [SockFilter { code: BPF_RET_K, jt: 0, jf: 0, k: SECCOMP_RET_ALLOW }];
+			let prog = SockFprog { len: 1, filter: filter.as_ptr() };
+			let (on, unused): (libc::c_ulong, libc::c_ulong) = (1, 0);
+			// SAFETY: syscalls only; the probe filter is live for the call and
+			// belongs to this throwaway thread, which exits right after.
+			unsafe {
+				if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, on, unused, unused, unused) != 0 {
+					return false;
+				}
+				let listener = libc::syscall(
+					libc::SYS_seccomp,
+					SECCOMP_SET_MODE_FILTER,
+					SECCOMP_FILTER_FLAG_NEW_LISTENER,
+					&raw const prog,
+				) as libc::c_int;
+				if listener < 0 {
+					return false;
+				}
+				libc::close(listener);
+				true
+			}
 		})
-		.is_some_and(|mode| mode != 0)
+		.ok()
+		.and_then(|handle| handle.join().ok())
+		.unwrap_or(false)
 }
 
 /// Whether kernel `release` (`6.8.0-45-generic`) is at least
