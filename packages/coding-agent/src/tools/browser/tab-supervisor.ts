@@ -3657,12 +3657,21 @@ async function initializeTabWorker(
 	// The floors keep the budgets positive when the remaining time is tiny;
 	// the caller's abort signal remains the hard backstop for the overshoot.
 	const remainingMs = timeoutMs - Math.round(performance.now() - deadlineStart);
-	// Cold-start guard: min(20s, 2/3 of remaining), floor 5s, clamped to leave at
-	// least a quarter (or READY_BUDGET_FLOOR_MS) for the ready wait or inline fallback.
-	const setupBudgetMs = Math.min(
-		Math.max(SETUP_BUDGET_FLOOR_MS, Math.min(SETUP_BUDGET_CAP_MS, Math.floor((remainingMs * 2) / 3))),
-		Math.max(1, remainingMs - Math.max(READY_BUDGET_FLOOR_MS, Math.floor(remainingMs / 4))),
+	// Cold-start guard: min(20s, 2/3 of remaining), floor 5s. While time remains,
+	// clamp it to leave at least a quarter (or READY_BUDGET_FLOOR_MS) for the ready
+	// wait or inline fallback; an already-exhausted budget keeps the old floor so a
+	// recovery attempt is still given a setup chance.
+	const plannedSetupBudgetMs = Math.max(
+		SETUP_BUDGET_FLOOR_MS,
+		Math.min(SETUP_BUDGET_CAP_MS, Math.floor((remainingMs * 2) / 3)),
 	);
+	const setupBudgetMs =
+		remainingMs > 0
+			? Math.min(
+					plannedSetupBudgetMs,
+					Math.max(1, remainingMs - Math.max(READY_BUDGET_FLOOR_MS, Math.floor(remainingMs / 4))),
+				)
+			: plannedSetupBudgetMs;
 	const setup = Promise.withResolvers<void>();
 	const ready = Promise.withResolvers<ReadyInfo>();
 	let setupDone = false;
