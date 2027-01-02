@@ -340,7 +340,8 @@ let lastUploadSweep = 0;
 // import stalls (observed: Bun worker inside a full RPC process), an
 // unbounded first-attempt init would consume the caller's entire timeout
 // before the inline fallback could engage. Budget: min(20s, 2/3 of remaining),
-// floor 5s, where remaining is what the caller's budget has left at attempt start.
+// floor 5s, where remaining is what the caller's budget has left at attempt start,
+// clamped so the setup attempt leaves budget for the ready wait or inline fallback.
 const SETUP_BUDGET_FLOOR_MS = 5_000;
 const SETUP_BUDGET_CAP_MS = 20_000;
 // Floor for the ready-phase budget: the 5s setup floor can consume more than
@@ -3656,10 +3657,11 @@ async function initializeTabWorker(
 	// The floors keep the budgets positive when the remaining time is tiny;
 	// the caller's abort signal remains the hard backstop for the overshoot.
 	const remainingMs = timeoutMs - Math.round(performance.now() - deadlineStart);
-	// Cold-start guard: min(20s, 2/3 of remaining), floor 5s (see SETUP_BUDGET_*).
-	const setupBudgetMs = Math.max(
-		SETUP_BUDGET_FLOOR_MS,
-		Math.min(SETUP_BUDGET_CAP_MS, Math.floor((remainingMs * 2) / 3)),
+	// Cold-start guard: min(20s, 2/3 of remaining), floor 5s, clamped to leave at
+	// least a quarter (or READY_BUDGET_FLOOR_MS) for the ready wait or inline fallback.
+	const setupBudgetMs = Math.min(
+		Math.max(SETUP_BUDGET_FLOOR_MS, Math.min(SETUP_BUDGET_CAP_MS, Math.floor((remainingMs * 2) / 3))),
+		Math.max(1, remainingMs - Math.max(READY_BUDGET_FLOOR_MS, Math.floor(remainingMs / 4))),
 	);
 	const setup = Promise.withResolvers<void>();
 	const ready = Promise.withResolvers<ReadyInfo>();

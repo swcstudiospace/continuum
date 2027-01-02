@@ -181,6 +181,15 @@ describe("browser tab worker startup", () => {
 		await expect(pending).resolves.toEqual(info);
 	});
 
+	it("leaves fallback time when the caller's budget is under five seconds", async () => {
+		const worker = new FakeStartupWorker();
+		const started = performance.now();
+		await expect(initializeTabWorkerForTest(worker, initPayload, 1_000)).rejects.toThrow(
+			"Timed out waiting for tab worker setup",
+		);
+		expect(performance.now() - started).toBeLessThan(2_000);
+	});
+
 	it("surfaces a reported init failure that arrives right after setup", async () => {
 		const worker = new FakeStartupWorker();
 		const pending = initializeTabWorkerForTest(worker, initPayload, 3_000);

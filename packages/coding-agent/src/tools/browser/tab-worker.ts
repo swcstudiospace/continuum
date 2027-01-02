@@ -4847,12 +4847,18 @@ export class WorkerCore {
 		if (this.#browser?.connected) void this.#browser.disconnect();
 		const runtime = this.#runtime;
 		if (runtime) {
-			try {
-				runtime.dispose();
-			} catch (error) {
+			const logFailure = (error: unknown): void => {
 				this.#log("warn", "Failed to dispose browser tab JS runtime", {
 					error: error instanceof Error ? error.message : String(error),
 				});
+			};
+			try {
+				// JsRuntime.dispose() is synchronous today; also observe a future
+				// promise result without awaiting it so teardown cannot hang.
+				const pending: unknown = runtime.dispose();
+				if (pending instanceof Promise) void pending.catch(logFailure);
+			} catch (error) {
+				logFailure(error);
 			}
 			if (this.#runtime === runtime) this.#runtime = null;
 		}

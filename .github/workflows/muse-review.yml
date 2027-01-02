@@ -106,6 +106,8 @@ jobs:
       # ultrathink branch pin/reviewer-5a16401-waivers. 81afbfd7 from
       # ultrathink main was checked and not taken: its `-c diff.external=`
       # override makes every review's `git diff` fail.
+      # This pin already honors MUSE_SECURITY_AI_HIERARCHY (src/ship/ai-security.ts);
+      # the older c197f778 limitation noted by the previous comment no longer applies.
       REVIEWER_REF: "cf1de382ae17b3efdff6ec9850ba6787084ec681"
       # Five-bot hierarchy driver (ultrathink #551, src/ship/review-hierarchy.ts):
       # Muse > Claude > DeepSeek > Qwen > OpenRouter on any failure. Claude and
