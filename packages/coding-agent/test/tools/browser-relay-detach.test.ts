@@ -19,7 +19,6 @@ import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index"
 import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import { isRecord } from "@swcstudio/continuum-utils";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
-import { hostTimeout } from "../helpers/slow-host";
 import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -862,7 +861,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches continuum from"
 			const attempts = ext.attachAttempts;
 			const started = Date.now();
 			await invoke({ action: "open", app: "relay", url: pageUrl, dialogs: "accept", timeout: 20 });
-			expect(Date.now() - started).toBeLessThan(hostTimeout(5_000, 2));
+			expect(Date.now() - started).toBeLessThan(5_000);
 			expect(ext.attachAttempts - attempts).toBe(1);
 			expect(getTab(name)).not.toBe(originalTab);
 			expect(original.isClosed()).toBe(owned);

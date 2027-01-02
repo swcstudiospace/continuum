@@ -344,7 +344,7 @@ let lastUploadSweep = 0;
 const SETUP_BUDGET_FLOOR_MS = 5_000;
 const SETUP_BUDGET_CAP_MS = 20_000;
 // Floor for the ready-phase budget: the 5s setup floor can consume more than
-// a sub-3s caller's entire init budget, so the remaining-budget math must
+// a sub-5s caller's entire init budget, so the remaining-budget math must
 // never hand raceWithTimeout a non-positive value.
 const READY_BUDGET_FLOOR_MS = 500;
 // Share of an open's remaining budget kept back from its navigation so the

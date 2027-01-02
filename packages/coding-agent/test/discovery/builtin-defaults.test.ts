@@ -361,6 +361,7 @@ describe("builtin-defaults rule provider", () => {
 			[`const SCHEMAS = new Set(["${value}"]);`.match(/[\s\S]{1,20}/g) ?? [], ["ts-set-map"]],
 			[`const SCHEMAS = new Set([/* ${value} */ "a"]);`.match(/[\s\S]{1,20}/g) ?? [], ["ts-set-map"]],
 		];
+		await fired("");
 		for (const [source, expected] of cases) {
 			const label = String(source).trim().slice(0, 40);
 			const start = performance.now();

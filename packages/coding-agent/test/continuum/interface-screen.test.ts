@@ -71,10 +71,9 @@ it("docks the phase graph over the input box and follows the session's calls", a
 	expect(rule).toBeGreaterThan(row("answer below"));
 	const fieldRow = term.screen()[rule + 1] ?? "";
 	expect(fieldRow.startsWith("▎")).toBe(true);
-	const afterRail = fieldRow.slice(1);
-	// Terminal capture trims trailing spaces on an empty row, so the separating
-	// space after the rail is only present when the row has content.
-	expect(afterRail === "" || afterRail.startsWith(" ")).toBe(true);
+	term.type("x");
+	await term.waitFor(() => (term.screen()[rule + 1] ?? "").startsWith("▎ x"));
+	expect(term.screen()[rule + 1]?.startsWith("▎ ")).toBe(true);
 	expect(term.screen()[rule + 2]).toContain("gated ·");
 
 	node.advance("GATE_APPROVE");
