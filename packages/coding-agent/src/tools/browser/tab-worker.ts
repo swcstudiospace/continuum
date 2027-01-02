@@ -2988,6 +2988,7 @@ export class WorkerCore {
 				this.#active = null;
 				this.#downloads?.setRunActive(false);
 			}
+			if (this.#stopped) this.#disposeRuntime();
 		}
 		// What the call raised on screen that no page call can reach, named on failures too: a native panel is often
 		// why the call failed.
@@ -4837,30 +4838,35 @@ export class WorkerCore {
 	}
 
 	/**
-	 * Inline counterpart of `Worker.terminate()`: stop taking messages, abort the active run, drop the browser connection
-	 * (a connected core keeps Chrome's debugger attached to the tab), and synchronously dispose the JS runtime, even
-	 * under a close in progress.
+	 * Inline counterpart of `Worker.terminate()`: stop taking messages, abort the active run, and drop the browser
+	 * connection (a connected core keeps Chrome's debugger attached to the tab). The JS runtime is disposed
+	 * immediately when idle; an active run keeps it until its aborted work unwinds.
 	 */
 	terminate(): void {
 		this.#stop();
-		this.#active?.ac.abort(postmortem.markExpectedCleanupError(new ToolAbortError("Tab worker terminated")));
+		const active = this.#active;
+		active?.ac.abort(postmortem.markExpectedCleanupError(new ToolAbortError("Tab worker terminated")));
 		if (this.#browser?.connected) void this.#browser.disconnect();
+		if (!active || this.#active !== active) this.#disposeRuntime();
+	}
+
+	/** Release the JS runtime once no active run can still reach it. */
+	#disposeRuntime(): void {
 		const runtime = this.#runtime;
-		if (runtime) {
-			const logFailure = (error: unknown): void => {
-				this.#log("warn", "Failed to dispose browser tab JS runtime", {
-					error: error instanceof Error ? error.message : String(error),
-				});
-			};
-			try {
-				// JsRuntime.dispose() is synchronous today; also observe a future
-				// promise result without awaiting it so teardown cannot hang.
-				const pending: unknown = runtime.dispose();
-				if (pending instanceof Promise) void pending.catch(logFailure);
-			} catch (error) {
-				logFailure(error);
-			}
-			if (this.#runtime === runtime) this.#runtime = null;
+		if (!runtime) return;
+		this.#runtime = null;
+		const logFailure = (error: unknown): void => {
+			this.#log("warn", "Failed to dispose browser tab JS runtime", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+		};
+		try {
+			// JsRuntime.dispose() is synchronous today; also observe a future
+			// promise result without awaiting it so teardown cannot hang.
+			const pending: unknown = runtime.dispose();
+			if (pending instanceof Promise) void pending.catch(logFailure);
+		} catch (error) {
+			logFailure(error);
 		}
 	}
 
