@@ -19,9 +19,10 @@ import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index"
 import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import { isRecord } from "@swcstudio/continuum-utils";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
-import { chromiumAvailable } from "./chromium-probe";
+import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
+const SANDBOX_ARGS = await chromiumSandboxArgs();
 const TAB_ID = 1;
 /** Chrome's refusal while another extension's frame is in the tab. */
 const FOREIGN_FRAME_REFUSAL = "Cannot access a chrome-extension:// URL of different extension";
@@ -317,7 +318,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches continuum from"
 		chromium = await puppeteer.launch({
 			executablePath,
 			headless: true,
-			args: ["--no-first-run", ...RENDERER_PRIORITY_ARGS],
+			args: [...SANDBOX_ARGS, "--no-first-run", ...RENDERER_PRIORITY_ARGS],
 		});
 		site = Bun.serve({
 			hostname: "127.0.0.1",

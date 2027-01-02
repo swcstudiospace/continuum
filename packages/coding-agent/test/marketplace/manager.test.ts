@@ -360,12 +360,10 @@ describe("MarketplaceManager", () => {
 	it("doctor checks a project-scope marketplace plugin's declared dependencies too", async () => {
 		const marketplace = path.join(root, "marketplace");
 		writePluginWithLocalDependency(marketplace);
+		const home = path.join(root, "home");
 		const anchor = path.join(root, "anchor");
 		const projectPlugins = path.join(anchor, ".continuum", "plugins");
-		const scoped = createManager(
-			path.join(root, "home", ".continuum", "plugins"),
-			path.join(projectPlugins, "installed_plugins.json"),
-		);
+		const scoped = createManager(piUtils.getPluginsDir(home), path.join(projectPlugins, "installed_plugins.json"));
 		await scoped.addMarketplace(marketplace);
 		const installed = await scoped.installPlugin("widget", "deps-market", { scope: "project" });
 		fs.rmSync(path.join(installed.installPath, "node_modules"), { recursive: true, force: true });
@@ -539,7 +537,7 @@ describe("MarketplaceManager", () => {
 
 	it("exposes a user-scope install to the runtime loader but not to CONTINUUM extension roots", async () => {
 		const home = path.join(root, "home");
-		const pluginsDir = path.join(home, ".continuum", "plugins");
+		const pluginsDir = piUtils.getPluginsDir(home);
 		const homeManager = createManager(pluginsDir);
 		await homeManager.addMarketplace(mkt);
 		await homeManager.installPlugin("hello-plugin", "test-marketplace");
@@ -559,7 +557,7 @@ describe("MarketplaceManager", () => {
 
 	it("exposes a project-scope install to the runtime loader from the project's own plugins root", async () => {
 		const home = path.join(root, "home");
-		const userPlugins = path.join(home, ".continuum", "plugins");
+		const userPlugins = piUtils.getPluginsDir(home);
 		const anchor = path.join(root, "anchor");
 		const projectPlugins = path.join(anchor, ".continuum", "plugins");
 		fs.mkdirSync(projectPlugins, { recursive: true });
@@ -597,7 +595,7 @@ describe("MarketplaceManager", () => {
 
 	it("doctor restores a pruned marketplace link without dropping runtime settings", async () => {
 		const home = path.join(root, "home");
-		const dir = path.join(home, ".continuum", "plugins");
+		const dir = piUtils.getPluginsDir(home);
 		const marketplace = createManager(dir);
 		await marketplace.addMarketplace(mkt);
 		await marketplace.installPlugin("hello-plugin", "test-marketplace");

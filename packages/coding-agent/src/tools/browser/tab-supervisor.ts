@@ -339,12 +339,13 @@ let lastUploadSweep = 0;
 // loaded, browser connected, page acquired). On hosts where the worker's cold
 // import stalls (observed: Bun worker inside a full RPC process), an
 // unbounded first-attempt init would consume the caller's entire timeout
-// before the inline fallback could engage. Budget: min(10s, remaining/3),
-// floor 2s, where remaining is what the caller's budget has left at attempt start.
-const SETUP_BUDGET_FLOOR_MS = 2_000;
-const SETUP_BUDGET_CAP_MS = 10_000;
-// Floor for the ready-phase budget: the 2s setup floor can consume more than
-// a sub-3s caller's entire init budget, so the remaining-budget math must
+// before the inline fallback could engage. Budget: min(20s, 2/3 of remaining),
+// floor 5s, where remaining is what the caller's budget has left at attempt start,
+// clamped so the setup attempt leaves budget for the ready wait or inline fallback.
+const SETUP_BUDGET_FLOOR_MS = 5_000;
+const SETUP_BUDGET_CAP_MS = 20_000;
+// Floor for the ready-phase budget: the 5s setup floor can consume more than
+// a sub-5s caller's entire init budget, so the remaining-budget math must
 // never hand raceWithTimeout a non-positive value.
 const READY_BUDGET_FLOOR_MS = 500;
 // Share of an open's remaining budget kept back from its navigation so the
@@ -421,7 +422,7 @@ function takeHiddenFramesNotice(tab: TabSession | undefined): string | undefined
 /** Chrome's `chrome.debugger.onDetach` reason when the user pressed Cancel on its debugging bar. */
 const USER_CANCELLED_DEBUGGER = "canceled_by_user";
 // Init budget for the worker that replaces one that exited on its own; adopting a live page takes well under a second.
-const WORKER_EXIT_REATTACH_TIMEOUT_MS = 10_000;
+const WORKER_EXIT_REATTACH_TIMEOUT_MS = 15_000;
 // A replacement worker that exits on its own this soon after the previous exit closes the tab instead of looping.
 const WORKER_EXIT_RETRY_WINDOW_MS = 10_000;
 /** A message from a tab worker failed to deserialize; the worker keeps running. */
@@ -3656,8 +3657,21 @@ async function initializeTabWorker(
 	// The floors keep the budgets positive when the remaining time is tiny;
 	// the caller's abort signal remains the hard backstop for the overshoot.
 	const remainingMs = timeoutMs - Math.round(performance.now() - deadlineStart);
-	// Cold-start guard: min(10s, remaining/3), floor 2s (see SETUP_BUDGET_*).
-	const setupBudgetMs = Math.max(SETUP_BUDGET_FLOOR_MS, Math.min(SETUP_BUDGET_CAP_MS, Math.floor(remainingMs / 3)));
+	// Cold-start guard: min(20s, 2/3 of remaining), floor 5s. While time remains,
+	// clamp it to leave at least a quarter (or READY_BUDGET_FLOOR_MS) for the ready
+	// wait or inline fallback; an already-exhausted budget keeps the old floor so a
+	// recovery attempt is still given a setup chance.
+	const plannedSetupBudgetMs = Math.max(
+		SETUP_BUDGET_FLOOR_MS,
+		Math.min(SETUP_BUDGET_CAP_MS, Math.floor((remainingMs * 2) / 3)),
+	);
+	const setupBudgetMs =
+		remainingMs > 0
+			? Math.min(
+					plannedSetupBudgetMs,
+					Math.max(1, remainingMs - Math.max(READY_BUDGET_FLOOR_MS, Math.floor(remainingMs / 4))),
+				)
+			: plannedSetupBudgetMs;
 	const setup = Promise.withResolvers<void>();
 	const ready = Promise.withResolvers<ReadyInfo>();
 	let setupDone = false;
@@ -3691,7 +3705,7 @@ async function initializeTabWorker(
 			"Timed out waiting for tab worker setup",
 		);
 		// The ready wait gets only what is left of the caller's budget at
-		// this point; the floor covers sub-3s budgets where the 2s setup
+		// this point; the floor covers sub-5s budgets where the 5s setup
 		// floor alone exceeds it.
 		const readyBudgetMs = Math.max(READY_BUDGET_FLOOR_MS, timeoutMs - Math.round(performance.now() - deadlineStart));
 		return await raceWithTimeout(

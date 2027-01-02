@@ -69,6 +69,10 @@ it("docks the phase graph over the input box and follows the session's calls", a
 	// The input box is Continuum's: the rail down the rule and the field, the phase first on the line below.
 	const rule = row("▎──");
 	expect(rule).toBeGreaterThan(row("answer below"));
+	const fieldRow = term.screen()[rule + 1] ?? "";
+	expect(fieldRow.startsWith("▎")).toBe(true);
+	term.type("x");
+	await term.waitFor(() => (term.screen()[rule + 1] ?? "").startsWith("▎ x"));
 	expect(term.screen()[rule + 1]?.startsWith("▎ ")).toBe(true);
 	expect(term.screen()[rule + 2]).toContain("gated ·");
 

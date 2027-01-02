@@ -5,9 +5,10 @@ import { ensureChromiumExecutable } from "@swcstudio/continuum-coding-agent/tool
 import { BrowserNetworkManager } from "@swcstudio/continuum-coding-agent/tools/browser/network";
 import { TempDir } from "@swcstudio/continuum-utils";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
-import { chromiumAvailable } from "./chromium-probe";
+import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 
 const available = await chromiumAvailable();
+const SANDBOX_ARGS = await chromiumSandboxArgs();
 
 /** Past what Chromium's encoding detector reads before it settles on an encoding. */
 const ASCII_LEAD = `<!-- ${"x".repeat(300_000)} -->`;
@@ -17,7 +18,11 @@ describe.skipIf(!available)("local HTML without a declared charset", () => {
 	let browser: Browser;
 	let dir: TempDir;
 	beforeAll(async () => {
-		browser = await puppeteer.launch({ executablePath: await ensureChromiumExecutable(), headless: true });
+		browser = await puppeteer.launch({
+			executablePath: await ensureChromiumExecutable(),
+			headless: true,
+			args: [...SANDBOX_ARGS],
+		});
 		dir = await TempDir.create("continuum-local-html-charset-");
 	});
 	afterAll(async () => {

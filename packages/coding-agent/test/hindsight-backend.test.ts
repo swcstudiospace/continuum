@@ -22,8 +22,10 @@ import {
 } from "@swcstudio/continuum-coding-agent/hindsight/settings";
 import { HindsightRetainQueue, type HindsightSessionState } from "@swcstudio/continuum-coding-agent/hindsight/state";
 import type { AgentSessionEventListener } from "@swcstudio/continuum-coding-agent/session/agent-session";
-import { TempDir } from "@swcstudio/continuum-utils";
+import { getConfigDirName, LEGACY_CONFIG_DIR_NAME, TempDir } from "@swcstudio/continuum-utils";
 import { getAgentDir, setAgentDir } from "@swcstudio/continuum-utils/dirs";
+
+const defaultBank = getConfigDirName() === LEGACY_CONFIG_DIR_NAME ? "omp" : "continuum";
 
 interface FakeSessionDeps {
 	sessionId: string;
@@ -367,8 +369,8 @@ describe("hindsightBackend live bank routing (#1902)", () => {
 			key: "hindsight.scoping",
 			from: "global",
 			to: "per-project",
-			before: "continuum",
-			after: "continuum-proj",
+			before: defaultBank,
+			after: `${defaultBank}-proj`,
 		},
 		{
 			name: "bankId is rewritten unchanged",
@@ -426,14 +428,14 @@ describe("hindsightBackend live bank routing (#1902)", () => {
 			bankId: "Minigames",
 			cwd: "/work/_NEW_XenGameKit",
 			before: "Minigames-_new_xengamekit",
-			after: "continuum-_new_xengamekit",
+			after: `${defaultBank}-_new_xengamekit`,
 		},
 		{
 			scoping: "global",
 			bankId: "Minigames-_NEW_XenGameKit",
 			cwd: "/tmp",
 			before: "Minigames-_NEW_XenGameKit",
-			after: "continuum",
+			after: defaultBank,
 		},
 	])(
 		"routes future retains to the default bank when bankId is reset to blank ($scoping)",
@@ -521,14 +523,14 @@ describe("hindsightBackend cwd rebind", () => {
 		cfgHindsightScoping.set(settings, "per-project");
 		const deps = { sessionId: "s-cwd-move", cwd: "/work/source" };
 		const session = await startSession(settings, deps);
-		expect(state(session).bankId).toBe("continuum-source");
+		expect(state(session).bankId).toBe(`${defaultBank}-source`);
 
 		deps.cwd = "/work/destination";
 		await rebindMemoryBackendForCwd(session as never, hindsightRan);
 		// No extra yield after rebind: the next retain must already use the destination.
-		expect(state(session).bankId).toBe("continuum-destination");
+		expect(state(session).bankId).toBe(`${defaultBank}-destination`);
 		await retainAndFlush(session, "fact from the destination project");
-		expect(retainBatchSpy.mock.calls.map(call => call[0])).toEqual(["continuum-destination"]);
+		expect(retainBatchSpy.mock.calls.map(call => call[0])).toEqual([`${defaultBank}-destination`]);
 	});
 
 	it.each([

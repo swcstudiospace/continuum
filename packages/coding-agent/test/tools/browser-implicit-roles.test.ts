@@ -3,9 +3,10 @@ import { ensureChromiumExecutable } from "@swcstudio/continuum-coding-agent/tool
 import { registerSemanticQueryHandlers } from "@swcstudio/continuum-coding-agent/tools/browser/query-handlers";
 import { TERN_KIT_SOURCE } from "@swcstudio/continuum-coding-agent/tools/browser/tern/page-kit";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
-import { chromiumAvailable } from "./chromium-probe";
+import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 
 const available = await chromiumAvailable();
+const SANDBOX_ARGS = await chromiumSandboxArgs();
 
 interface TernKit {
 	count(selector: unknown): number;
@@ -65,7 +66,11 @@ describe.skipIf(!available)("browser implicit role selectors", () => {
 	let browser: Browser;
 	beforeAll(async () => {
 		registerSemanticQueryHandlers(puppeteer);
-		browser = await puppeteer.launch({ executablePath: await ensureChromiumExecutable(), headless: true });
+		browser = await puppeteer.launch({
+			executablePath: await ensureChromiumExecutable(),
+			headless: true,
+			args: [...SANDBOX_ARGS],
+		});
 	});
 	afterAll(() => browser?.close());
 

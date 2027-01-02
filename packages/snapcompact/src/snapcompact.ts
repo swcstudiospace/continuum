@@ -1309,6 +1309,10 @@ const EDGE_RUNS = /^[ \u2588]+|[ \u2588]+$/g;
 const CONTROL_CHAR = /\p{Cc}/u;
 /** Scalars the fixed-cell renderer cannot represent as standalone glyphs. */
 const UNRENDERABLE = /[\p{Cc}\p{Mn}\p{Me}\p{Cs}\p{Noncharacter_Code_Point}]/u;
+/** Code points Unicode leaves unassigned; installed faces such as Unifont map
+ *  some of them to a glyph, but they carry no portable meaning, so they always
+ *  fall back instead of consulting face coverage. */
+const UNASSIGNED = /\p{Cn}/u;
 
 /** Marks removed when deriving an ASCII compatibility fold. */
 const COMBINING_MARKS = /\p{M}+/gu;
@@ -1410,7 +1414,7 @@ async function fontForText(normalized: string): Promise<number | null> {
 	{
 		const walked1 = firstKernel(normalized, (ch): Returned<number | null> | undefined => {
 			if (ch === " " || ch === "\n" || ch === DIM_ON || ch === DIM_OFF || ch === NEWLINE_GLYPH) return;
-			if (UNRENDERABLE.test(ch)) return returning(null);
+			if (UNRENDERABLE.test(ch) || UNASSIGNED.test(ch)) return returning(null);
 			chars.add(ch);
 		});
 		if (walked1) return walked1.value;
@@ -1464,8 +1468,10 @@ async function fitToSingleFont(normalized: string): Promise<FontFit | null> {
 
 	let admitted = FALLBACK_GLYPH;
 	const rest: string[] = [];
+	const dropped = new Set<string>();
 	each(counts.keys(), ch => {
-		if (ch.codePointAt(0)! < 0x80) admitted += ch;
+		if (UNASSIGNED.test(ch)) dropped.add(ch);
+		else if (ch.codePointAt(0)! < 0x80) admitted += ch;
 		else rest.push(ch);
 	});
 	let fontId = await resolveSnapcompactFont(admitted);
@@ -1474,7 +1480,6 @@ async function fitToSingleFont(normalized: string): Promise<FontFit | null> {
 
 	// Coverable sets are closed under subsets, so admitting a whole chunk at once
 	// picks exactly what one-by-one admission would; only a chunk that fails is split.
-	const dropped = new Set<string>();
 	const pending: string[][] = rest.length > 0 ? [rest] : [];
 	{
 		let chunk = pending.pop();

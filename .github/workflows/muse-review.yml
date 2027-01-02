@@ -106,6 +106,8 @@ jobs:
       # ultrathink branch pin/reviewer-5a16401-waivers. 81afbfd7 from
       # ultrathink main was checked and not taken: its `-c diff.external=`
       # override makes every review's `git diff` fail.
+      # This pin already honors MUSE_SECURITY_AI_HIERARCHY (src/ship/ai-security.ts);
+      # the older c197f778 limitation noted by the previous comment no longer applies.
       REVIEWER_REF: "cf1de382ae17b3efdff6ec9850ba6787084ec681"
       # Five-bot hierarchy driver (ultrathink #551, src/ship/review-hierarchy.ts):
       # Muse > Claude > DeepSeek > Qwen > OpenRouter on any failure. Claude and
@@ -445,6 +447,11 @@ jobs:
           # once REVIEWER_REF points at a driver commit that reads these.
           # QWEN_AUTH_JSON is consumed by its own install step above.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
+          # The pinned REVIEWER_REF (cf1de382) honors this variable: the
+          # ai-security stage joins the same review hierarchy, falls back
+          # to Claude/DeepSeek/etc. when Muse is exhausted, and fails only
+          # when every hierarchy leg fails.
+          MUSE_SECURITY_AI_HIERARCHY: "on"
           # Model ids are deliberately not set here: the pinned driver carries
           # the same defaults (claude-haiku-5-5, deepseek-v4-flash-vision-exp,
           # meta/muse-ember-1.1:free), and a template copy that can drift from
@@ -452,9 +459,6 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          # MUSE_SECURITY_AI_HIERARCHY is deliberately not set: REVIEWER_REF
-          # (c197f778) does not honor it, so it would give no protection. Add it
-          # only together with a REVIEWER_REF bump to a commit that does.
           SUBSTRATE_URL: ${{ secrets.SUBSTRATE_URL }}
           SUBSTRATE_TOKEN: ${{ secrets.SUBSTRATE_TOKEN }}
           ULTRATHINK_CI_UPLIFT: "on"

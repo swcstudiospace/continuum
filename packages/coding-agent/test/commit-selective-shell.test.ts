@@ -194,7 +194,7 @@ describe.skipIf(process.platform === "win32")("selective commit of shell changes
 				"pkg/m.py": "m\n",
 				".gitignore": "out/\n",
 			});
-			const outside = await tempDir(trackedFilesPrefix("continuum-shell-journal-outside-"));
+			const outside = await tempDir("continuum-shell-journal-outside-");
 			const journal = new ChangeJournal(await tempDir("continuum-shell-journal-artifacts-"));
 			const script = [
 				"import os, pathlib, subprocess, sys",

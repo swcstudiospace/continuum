@@ -4,10 +4,11 @@ import { isNavigatedContextError } from "@swcstudio/continuum-coding-agent/tools
 import { registerSemanticQueryHandlers } from "@swcstudio/continuum-coding-agent/tools/browser/query-handlers";
 import { TERN_KIT_SOURCE } from "@swcstudio/continuum-coding-agent/tools/browser/tern/page-kit";
 import type { Browser, Page } from "puppeteer-core";
-import { chromiumAvailable } from "./chromium-probe";
+import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 import { rejectionOf } from "../helpers/rejection";
 
 const available = await chromiumAvailable();
+const SANDBOX_ARGS = await chromiumSandboxArgs();
 const KIT_INSTALL = `(function () {\n${TERN_KIT_SOURCE}\n})()`;
 let browser: Browser;
 
@@ -15,7 +16,11 @@ beforeAll(async () => {
 	if (!available) return;
 	const puppeteer = await loadPuppeteer();
 	registerSemanticQueryHandlers(puppeteer);
-	browser = await puppeteer.launch({ executablePath: await ensureChromiumExecutable(), headless: true });
+	browser = await puppeteer.launch({
+		executablePath: await ensureChromiumExecutable(),
+		headless: true,
+		args: [...SANDBOX_ARGS],
+	});
 });
 
 afterAll(async () => {
