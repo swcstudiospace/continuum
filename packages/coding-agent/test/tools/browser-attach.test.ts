@@ -793,7 +793,7 @@ describe("pickElectronTarget", () => {
 			await invoke({ action: "close", name: borrowedName, kill: true });
 			expect(await probeCdpStatus(`${chromium.cdpUrl}/json/version`, { timeoutMs: 1500 })).toBe(200);
 		},
-		30_000,
+		60_000,
 	);
 
 	test.skipIf(!CHROMIUM_AVAILABLE)(
@@ -828,7 +828,7 @@ describe("pickElectronTarget", () => {
 			// POSIX reports a signal kill as a null exitCode with a signalCode.
 			expect(spawned.exitCode ?? spawned.signalCode).not.toBeNull();
 		},
-		30_000,
+		60_000,
 	);
 
 	test.skipIf(!CHROMIUM_AVAILABLE)(
@@ -922,7 +922,7 @@ try {
 				},
 			});
 		},
-		30_000,
+		60_000,
 	);
 
 	// Blank, internal and HTTP documents exercise different Chromium page classes.

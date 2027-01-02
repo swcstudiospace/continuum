@@ -17,7 +17,11 @@ describe.skipIf(!available)("local HTML without a declared charset", () => {
 	let browser: Browser;
 	let dir: TempDir;
 	beforeAll(async () => {
-		browser = await puppeteer.launch({ executablePath: await ensureChromiumExecutable(), headless: true });
+		browser = await puppeteer.launch({
+			executablePath: await ensureChromiumExecutable(),
+			headless: true,
+			args: ["--no-sandbox", "--disable-setuid-sandbox"],
+		});
 		dir = await TempDir.create("continuum-local-html-charset-");
 	});
 	afterAll(async () => {

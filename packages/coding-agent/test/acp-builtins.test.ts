@@ -19,7 +19,7 @@ import { executeAcpBuiltinSlashCommand as run } from "@swcstudio/continuum-codin
 import type { SlashCommandRuntime } from "@swcstudio/continuum-coding-agent/slash-commands/types";
 import * as sshConfigWriter from "@swcstudio/continuum-coding-agent/ssh/config-writer";
 import { cfgBrowserEnabled, cfgBrowserHeadless } from "@swcstudio/continuum-coding-agent/tools/browser/settings";
-import { getProjectDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
+import { getAgentDir, getProjectDir, setAgentDir, setProjectDir, TempDir } from "@swcstudio/continuum-utils";
 import { initTheme } from "../src/ui/theme/service";
 import { makeAssistantMessage } from "./session-manager/helpers";
 
@@ -198,6 +198,8 @@ const outputCases: Array<{
 	/** Substrings the output must not contain. */
 	absent?: string[];
 	setup?: (t: Fake) => void;
+	/** Run against a throwaway agent dir so host user config is not read. */
+	isolatedAgentDir?: boolean;
 }> = [
 	{
 		cmd: "/session info",
@@ -274,7 +276,7 @@ const outputCases: Array<{
 	},
 	{ cmd: "/mcp help", out: ["list", "enable", "disable", "remove", "reload"] },
 	{ cmd: "/mcp add", failed: true, out: ["Usage"] },
-	{ cmd: "/mcp resources", out: [/No MCP servers configured|No resources/] },
+	{ cmd: "/mcp resources", out: [/No MCP servers configured|No resources/], isolatedAgentDir: true },
 	{ cmd: "/mcp frobnicate", failed: true, out: ["Unknown"] },
 	{ cmd: "/mcp test bogus", failed: true, out: ["not found"] },
 	{ cmd: "/ssh", out: ["list", "remove"] },
@@ -292,13 +294,31 @@ describe("ACP builtin slash commands", () => {
 		initTheme();
 	});
 
-	it.each(outputCases)("$cmd prints $out", async ({ cmd, failed, out, absent = [], setup }) => {
-		const t = createRuntime();
-		setup?.(t);
-		expect(await run(cmd, t.runtime)).toEqual(failed ? FAILED : CONSUMED);
-		for (const text of out) expect(t.output[0]).toMatch(text);
-		for (const text of absent) expect(t.output[0]).not.toContain(text);
-	});
+	it.each(outputCases)(
+		"$cmd prints $out",
+		async ({ cmd, failed, out, absent = [], setup, isolatedAgentDir = false }) => {
+			const t = createRuntime();
+			setup?.(t);
+			const command = async () => {
+				expect(await run(cmd, t.runtime)).toEqual(failed ? FAILED : CONSUMED);
+				for (const text of out) expect(t.output[0]).toMatch(text);
+				for (const text of absent) expect(t.output[0]).not.toContain(text);
+			};
+			if (!isolatedAgentDir) {
+				await command();
+				return;
+			}
+			const previousAgentDir = getAgentDir();
+			const isolated = TempDir.createSync("continuum-acp-mcp-");
+			try {
+				setAgentDir(isolated.path());
+				await command();
+			} finally {
+				setAgentDir(previousAgentDir);
+				await isolated.remove();
+			}
+		},
+	);
 
 	// Unknown, legacy, TUI-only, and retired commands fall through to the model.
 	// `/wt` and `/omfg` were retired in Wave 2 (owner ruling 2026-12-29);

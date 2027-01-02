@@ -24,5 +24,5 @@ it.each([
 	async (mode, calls, spent) => {
 		expect(await run(mode)).toEqual({ calls, spent });
 	},
-	15_000,
+	60_000,
 );

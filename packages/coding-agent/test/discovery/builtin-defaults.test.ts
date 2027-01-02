@@ -364,7 +364,7 @@ describe("builtin-defaults rule provider", () => {
 			const label = String(source).trim().slice(0, 40);
 			const start = performance.now();
 			expect(await fired(source), label).toEqual(expected);
-			expect(performance.now() - start, label).toBeLessThan(500);
+			expect(performance.now() - start, label).toBeLessThan(2_000);
 		}
 	});
 

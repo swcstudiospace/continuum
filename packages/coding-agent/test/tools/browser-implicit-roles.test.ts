@@ -65,7 +65,11 @@ describe.skipIf(!available)("browser implicit role selectors", () => {
 	let browser: Browser;
 	beforeAll(async () => {
 		registerSemanticQueryHandlers(puppeteer);
-		browser = await puppeteer.launch({ executablePath: await ensureChromiumExecutable(), headless: true });
+		browser = await puppeteer.launch({
+			executablePath: await ensureChromiumExecutable(),
+			headless: true,
+			args: ["--no-sandbox", "--disable-setuid-sandbox"],
+		});
 	});
 	afterAll(() => browser?.close());
 

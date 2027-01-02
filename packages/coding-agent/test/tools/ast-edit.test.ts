@@ -7,6 +7,8 @@ import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
 import { ToolChoiceQueue } from "@swcstudio/continuum-coding-agent/session/tool-choice-queue";
 import { createTools, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ensureGrammar } from "@swcstudio/continuum-coding-agent/utils/grammars";
+import { wasmGrammarFor } from "@swcstudio/continuum-natives";
 import { removeWithRetries } from "@swcstudio/continuum-utils";
 
 type InvokedToolResult = { content: Array<{ type: string; text?: string }>; details?: unknown; isError?: boolean };
@@ -22,6 +24,8 @@ const LEGACY_OP = [{ pat: "legacyWrap($A, $B)", out: "modernWrap($A, $B)" }];
 const textOf = (result: { content: Array<{ type: string; text?: string }> }) =>
 	result.content.find(content => content.type === "text")?.text ?? "";
 const read = (file: string) => Bun.file(file).text();
+await ensureGrammar({ lang: "tlaplus" });
+const TLA_GRAMMAR_AVAILABLE = wasmGrammarFor({ lang: "tlaplus" })?.installed === true;
 
 let tempDir: string;
 beforeEach(async () => {
@@ -158,7 +162,7 @@ describe("ast_edit tool", () => {
 		expect(await read(files.outside)).toContain("legacyWrap(outside, arg)");
 	});
 
-	it("infers tlaplus from .tla files for AST edits", async () => {
+	it.skipIf(!TLA_GRAMMAR_AVAILABLE)("infers tlaplus from .tla files for AST edits", async () => {
 		const filePath = path.join(tempDir, "Spec.tla");
 		await Bun.write(filePath, `---- MODULE Spec ----\nVARIABLE x\n\nInit == x = 0\n\nNext == x' = x + 1\n====\n`);
 		const { preview, apply } = await astEdit();

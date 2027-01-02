@@ -15,7 +15,11 @@ beforeAll(async () => {
 	if (!available) return;
 	const puppeteer = await loadPuppeteer();
 	registerSemanticQueryHandlers(puppeteer);
-	browser = await puppeteer.launch({ executablePath: await ensureChromiumExecutable(), headless: true });
+	browser = await puppeteer.launch({
+		executablePath: await ensureChromiumExecutable(),
+		headless: true,
+		args: ["--no-sandbox", "--disable-setuid-sandbox"],
+	});
 });
 
 afterAll(async () => {

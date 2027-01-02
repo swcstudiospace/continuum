@@ -29,7 +29,7 @@ async function plantRoot(
 	tempRoots.push(root);
 	const home = path.join(root, "home");
 	const cwd = path.join(root, "project");
-	const pluginsDir = path.join(home, ".continuum", "plugins");
+	const pluginsDir = piUtils.getPluginsDir(home);
 	await fs.mkdir(cwd, { recursive: true });
 
 	const declaredDir = path.join(pluginsDir, "node_modules", "declared-plugin");

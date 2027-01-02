@@ -335,8 +335,26 @@ pub(crate) fn supported() -> bool {
 			&& std::fs::read_to_string("/proc/sys/kernel/osrelease")
 				.is_ok_and(|release| kernel_at_least(&release, MIN_KERNEL))
 			&& user_notifications_available()
+			// Nested seccomp user-notification tracking is unsupported:
+			// installing a filter under an active one fails and the tree
+			// runs untracked, so preload hooks take over instead.
+			&& !process_has_seccomp_filter()
 	});
 	*SUPPORTED
+}
+
+/// Whether this process already runs under a seccomp filter: the `Seccomp:`
+/// mode in `/proc/self/status` is non-zero.
+fn process_has_seccomp_filter() -> bool {
+	std::fs::read_to_string("/proc/self/status")
+		.ok()
+		.and_then(|status| {
+			status
+				.lines()
+				.find_map(|line| line.strip_prefix("Seccomp:"))
+				.and_then(|mode| mode.trim().parse::<u32>().ok())
+		})
+		.is_some_and(|mode| mode != 0)
 }
 
 /// Whether kernel `release` (`6.8.0-45-generic`) is at least

@@ -5,6 +5,8 @@ import * as path from "node:path";
 import { Settings } from "@swcstudio/continuum-coding-agent/config/settings";
 import { resolveLocalUrlToPath } from "@swcstudio/continuum-coding-agent/internal-urls";
 import { createTools, type ToolSession } from "@swcstudio/continuum-coding-agent/tools";
+import { ensureGrammar } from "@swcstudio/continuum-coding-agent/utils/grammars";
+import { wasmGrammarFor } from "@swcstudio/continuum-natives";
 import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
 import type { AstGrepTool } from "@swcstudio/continuum-coding-agent/tools/ast-grep";
 import type { AstGrepToolDetails } from "@swcstudio/continuum-coding-agent/tools/details/ast-grep";
@@ -15,6 +17,9 @@ import { describeTree } from "@swcstudio/continuum-tui/testing/corpus";
 import { loadThemeSync } from "@swcstudio/continuum-tui/theme/loader";
 import { removeWithRetries } from "@swcstudio/continuum-utils";
 import { resultText, toolSession } from "../helpers/Ucodingagen5";
+
+await ensureGrammar({ lang: "tlaplus" });
+const TLA_GRAMMAR_AVAILABLE = wasmGrammarFor({ lang: "tlaplus" })?.installed === true;
 
 let tempDir: string;
 
@@ -148,7 +153,7 @@ describe("ast_grep parse errors", () => {
 		expect(JSON.stringify(body)).toContain("skip=100 for the next page");
 	});
 
-	it("parses PlusCal content through the tlaplus language aliases", async () => {
+	it.skipIf(!TLA_GRAMMAR_AVAILABLE)("parses PlusCal content through the tlaplus language aliases", async () => {
 		const filePath = path.join(tempDir, "algo.tla");
 		await Bun.write(
 			filePath,

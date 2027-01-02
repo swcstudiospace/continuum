@@ -140,7 +140,13 @@ async function withRelay(run: (fixture: RelayFixture) => Promise<void>): Promise
 			enableExtensions: true,
 			userDataDir,
 			env: { ...process.env, CONTINUUM_CODING_AGENT_DIR: path.join(root, "continuum") },
-			args: ["--no-first-run", "--no-default-browser-check", "--use-mock-keychain"],
+			args: [
+				"--no-sandbox",
+				"--disable-setuid-sandbox",
+				"--no-first-run",
+				"--no-default-browser-check",
+				"--use-mock-keychain",
+			],
 		});
 		await browser.installExtension(install.dir);
 		const workerUrl = `chrome-extension://${install.id}/background.js`;
@@ -226,6 +232,8 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("background tab input", () => {
 			executablePath: await ensureChromiumExecutable(),
 			headless: true,
 			args: [
+				"--no-sandbox",
+				"--disable-setuid-sandbox",
 				"--no-first-run",
 				"--no-default-browser-check",
 				"--use-mock-keychain",

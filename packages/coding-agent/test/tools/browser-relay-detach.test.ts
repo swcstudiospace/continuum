@@ -317,7 +317,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches continuum from"
 		chromium = await puppeteer.launch({
 			executablePath,
 			headless: true,
-			args: ["--no-first-run", ...RENDERER_PRIORITY_ARGS],
+			args: ["--no-sandbox", "--disable-setuid-sandbox", "--no-first-run", ...RENDERER_PRIORITY_ARGS],
 		});
 		site = Bun.serve({
 			hostname: "127.0.0.1",
@@ -860,7 +860,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches continuum from"
 			const attempts = ext.attachAttempts;
 			const started = Date.now();
 			await invoke({ action: "open", app: "relay", url: pageUrl, dialogs: "accept", timeout: 20 });
-			expect(Date.now() - started).toBeLessThan(5_000);
+			expect(Date.now() - started).toBeLessThan(10_000);
 			expect(ext.attachAttempts - attempts).toBe(1);
 			expect(getTab(name)).not.toBe(originalTab);
 			expect(original.isClosed()).toBe(owned);

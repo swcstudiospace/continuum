@@ -84,7 +84,7 @@ async function launchBrowser() {
 	return puppeteer.launch({
 		executablePath: await ensureChromiumExecutable(),
 		headless: true,
-		args: ["--no-first-run", ...RENDERER_PRIORITY_ARGS],
+		args: ["--no-sandbox", "--disable-setuid-sandbox", "--no-first-run", ...RENDERER_PRIORITY_ARGS],
 	});
 }
 

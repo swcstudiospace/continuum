@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { clearClaudePluginRootsCache } from "@swcstudio/continuum-coding-agent/discovery/helpers";
 import { getEnabledPlugins } from "@swcstudio/continuum-coding-agent/extensibility/plugins/loader";
-import { TempDir } from "@swcstudio/continuum-utils";
+import { getPluginsDir, TempDir } from "@swcstudio/continuum-utils";
 import { declarePlugins, installPlugins, lockPlugins } from "./helpers/Ucodingagen30";
 
 afterEach(clearClaudePluginRootsCache);
@@ -15,7 +15,7 @@ async function checkDenial(deny: "root" | "plugin"): Promise<void> {
 	using dir = TempDir.createSync("continuum-plugin-denied-");
 	const cwd = dir.join("project");
 	const home = dir.join("home");
-	const root = dir.join("home", ".continuum", "plugins");
+	const root = getPluginsDir(home);
 	await fs.mkdir(cwd);
 	await installPlugins(root, "a", "b");
 	await lockPlugins(root, "a", "b");

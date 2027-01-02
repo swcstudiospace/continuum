@@ -4843,6 +4843,8 @@ export class WorkerCore {
 	terminate(): void {
 		this.#stop();
 		this.#active?.ac.abort(postmortem.markExpectedCleanupError(new ToolAbortError("Tab worker terminated")));
+		this.#runtime?.dispose();
+		this.#runtime = null;
 		if (this.#browser?.connected) void this.#browser.disconnect();
 	}
 

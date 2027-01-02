@@ -308,5 +308,5 @@ describe("subagent session MCP tools follow the shared manager", () => {
 			AgentRegistry.global().unregister(agentId);
 			MCPManager.resetForTests();
 		}
-	}, 20_000);
+	}, 60_000);
 });

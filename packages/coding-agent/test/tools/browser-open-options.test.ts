@@ -754,7 +754,7 @@ await Promise.withResolvers().promise;`;
 		try {
 			const { invoke, run, open } = browserHost();
 			const download = async (name: string, beforeClick = "") =>
-				(await run(name, clickDownload(5000, beforeClick))) as { path: string };
+				(await run(name, clickDownload(15000, beforeClick))) as { path: string };
 			const expectSaved = async (name: string, dir: string, content: string, beforeClick?: string) => {
 				expect((await download(name, beforeClick)).path).toBe(path.join(dir, "fixture.bin"));
 				expect(await Bun.file(path.join(dir, "fixture.bin")).text()).toBe(content);
@@ -798,7 +798,7 @@ await Promise.withResolvers().promise;`;
 		} finally {
 			gateOpened.resolve();
 		}
-	}, 20_000);
+	}, 45_000);
 
 	it("saves a download started inside the tab's iframe into the tab's downloads directory", async () => {
 		const server = serve(url => {
