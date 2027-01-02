@@ -73,6 +73,32 @@ export async function chromiumCdpAvailable(executable: string, timeoutMs = 5000)
 	}
 }
 
+const UNSANDBOXED_CHROMIUM_ARGS = ["--no-sandbox", "--disable-setuid-sandbox"] as const;
+
+async function readSysctl(file: string): Promise<string | undefined> {
+	try {
+		return (await Bun.file(file).text()).trim();
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Extra Chromium flags only where the Linux sandbox cannot start: root,
+ * AppArmor-restricted user namespaces, or disabled user namespaces. Other
+ * hosts keep Chromium's sandbox enabled.
+ */
+export async function chromiumSandboxArgs(): Promise<readonly string[]> {
+	if (process.platform !== "linux") return [];
+	if (process.getuid?.() === 0) return UNSANDBOXED_CHROMIUM_ARGS;
+	if ((await readSysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")) === "1") {
+		return UNSANDBOXED_CHROMIUM_ARGS;
+	}
+	if ((await readSysctl("/proc/sys/kernel/unprivileged_userns_clone")) === "0") return UNSANDBOXED_CHROMIUM_ARGS;
+	if ((await readSysctl("/proc/sys/user/max_user_namespaces")) === "0") return UNSANDBOXED_CHROMIUM_ARGS;
+	return [];
+}
+
 let probe: Promise<boolean> | undefined;
 
 /**

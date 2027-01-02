@@ -26,6 +26,7 @@ const textOf = (result: { content: Array<{ type: string; text?: string }> }) =>
 const read = (file: string) => Bun.file(file).text();
 await ensureGrammar({ lang: "tlaplus" });
 const TLA_GRAMMAR_AVAILABLE = wasmGrammarFor({ lang: "tlaplus" })?.installed === true;
+const REQUIRE_TLA_GRAMMAR = process.env.GITHUB_ACTIONS === "true";
 
 let tempDir: string;
 beforeEach(async () => {
@@ -162,17 +163,20 @@ describe("ast_edit tool", () => {
 		expect(await read(files.outside)).toContain("legacyWrap(outside, arg)");
 	});
 
-	it.skipIf(!TLA_GRAMMAR_AVAILABLE)("infers tlaplus from .tla files for AST edits", async () => {
-		const filePath = path.join(tempDir, "Spec.tla");
-		await Bun.write(filePath, `---- MODULE Spec ----\nVARIABLE x\n\nInit == x = 0\n\nNext == x' = x + 1\n====\n`);
-		const { preview, apply } = await astEdit();
-		const { text, details } = await preview([filePath], [{ pat: "Init", out: "Start" }]);
-		expect(text).toContain("Start");
-		expect(details.totalReplacements).toBe(1);
-		expect(details.parseErrors).toBeUndefined();
-		await apply();
-		expect(await read(filePath)).toContain("Start == x = 0");
-	});
+	it.skipIf(!TLA_GRAMMAR_AVAILABLE && !REQUIRE_TLA_GRAMMAR)(
+		"infers tlaplus from .tla files for AST edits",
+		async () => {
+			const filePath = path.join(tempDir, "Spec.tla");
+			await Bun.write(filePath, `---- MODULE Spec ----\nVARIABLE x\n\nInit == x = 0\n\nNext == x' = x + 1\n====\n`);
+			const { preview, apply } = await astEdit();
+			const { text, details } = await preview([filePath], [{ pat: "Init", out: "Start" }]);
+			expect(text).toContain("Start");
+			expect(details.totalReplacements).toBe(1);
+			expect(details.parseErrors).toBeUndefined();
+			await apply();
+			expect(await read(filePath)).toContain("Start == x = 0");
+		},
+	);
 
 	it("names explicit host and local:// file targets alongside directory targets", async () => {
 		const artifactsDir = path.join(tempDir, "artifacts");

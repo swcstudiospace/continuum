@@ -13,6 +13,7 @@ import { sharpshooterMemoryFilePath } from "@swcstudio/continuum-coding-agent/sh
 import { getAgentDir, setAgentDir, TempDir } from "@swcstudio/continuum-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import { LEAN_STARTUP } from "./helpers/sdk-lean-session";
+import { hostTimeout } from "./helpers/slow-host";
 
 const authStorage = createInMemoryAuthStorage();
 authStorage.keys.setRuntime("anthropic", "test-key");
@@ -109,7 +110,8 @@ describe("advisor memory context", () => {
 				);
 				return;
 			}
-			for (let attempt = 0; !session.getMnemopiSessionState() && attempt < 500; attempt++) await Bun.sleep(10);
+			for (let attempt = 0; !session.getMnemopiSessionState() && attempt < hostTimeout(100, 5); attempt++)
+				await Bun.sleep(10);
 			const id = await session.getMnemopiSessionState()?.rememberInScope("Advisor scoped memory marker.");
 			const marker = "Advisor scoped memory marker";
 			for (const result of [

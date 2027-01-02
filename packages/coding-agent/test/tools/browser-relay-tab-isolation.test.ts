@@ -36,9 +36,10 @@ import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index"
 import { getPuppeteerDir } from "@swcstudio/continuum-utils";
 import puppeteer, { type Browser, type Page, type Protocol } from "puppeteer-core";
 import { type FixtureRelayExtension, prepareRelayExtension } from "./browser-relay-fixture";
-import { chromiumAvailable } from "./chromium-probe";
+import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
+const SANDBOX_ARGS = await chromiumSandboxArgs();
 const tempDirs: string[] = [];
 afterAll(async () => {
 	await Promise.all(tempDirs.map(dir => fs.rm(dir, { recursive: true, force: true })));
@@ -225,8 +226,7 @@ async function launchRelayFixture(
 			enableExtensions: true,
 			env: { ...process.env, CONTINUUM_CODING_AGENT_DIR: path.join(root, "continuum") },
 			args: [
-				"--no-sandbox",
-				"--disable-setuid-sandbox",
+				...SANDBOX_ARGS,
 				"--no-first-run",
 				"--no-default-browser-check",
 				"--use-mock-keychain",

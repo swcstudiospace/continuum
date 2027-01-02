@@ -20,6 +20,7 @@ import { resultText, toolSession } from "../helpers/Ucodingagen5";
 
 await ensureGrammar({ lang: "tlaplus" });
 const TLA_GRAMMAR_AVAILABLE = wasmGrammarFor({ lang: "tlaplus" })?.installed === true;
+const REQUIRE_TLA_GRAMMAR = process.env.GITHUB_ACTIONS === "true";
 
 let tempDir: string;
 
@@ -153,22 +154,25 @@ describe("ast_grep parse errors", () => {
 		expect(JSON.stringify(body)).toContain("skip=100 for the next page");
 	});
 
-	it.skipIf(!TLA_GRAMMAR_AVAILABLE)("parses PlusCal content through the tlaplus language aliases", async () => {
-		const filePath = path.join(tempDir, "algo.tla");
-		await Bun.write(
-			filePath,
-			"---- MODULE Algo ----\n(*--algorithm Demo\nvariables x = 0;\nbegin\n  x := x + 1;\nend algorithm;*)\n====\n",
-		);
-		const tool = await createGrep();
+	it.skipIf(!TLA_GRAMMAR_AVAILABLE && !REQUIRE_TLA_GRAMMAR)(
+		"parses PlusCal content through the tlaplus language aliases",
+		async () => {
+			const filePath = path.join(tempDir, "algo.tla");
+			await Bun.write(
+				filePath,
+				"---- MODULE Algo ----\n(*--algorithm Demo\nvariables x = 0;\nbegin\n  x := x + 1;\nend algorithm;*)\n====\n",
+			);
+			const tool = await createGrep();
 
-		const result = await tool({
-			pat: "x",
-			path: filePath,
-			lang: "pluscal",
-		});
-		const details = result.details;
-		expect(details?.matchCount).toBeGreaterThan(0);
-	});
+			const result = await tool({
+				pat: "x",
+				path: filePath,
+				lang: "pluscal",
+			});
+			const details = result.details;
+			expect(details?.matchCount).toBeGreaterThan(0);
+		},
+	);
 
 	it("skips unknown and extensionless files unless a language is explicitly selected", async () => {
 		await files(["source.ts", "notes.unsupported", "extensionless"], "console.log(1);\n");

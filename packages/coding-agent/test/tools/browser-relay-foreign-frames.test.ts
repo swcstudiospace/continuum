@@ -8,9 +8,10 @@ import { type HiddenFrame, isHiddenFrame } from "@swcstudio/continuum-coding-age
 import puppeteer from "puppeteer-core";
 import { onForeignFramesHidden, pastForeignFrames } from "../../../browser-relay/extension/foreign-frames";
 import { rejectionOf } from "../helpers/rejection";
-import { chromiumAvailable } from "./chromium-probe";
+import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
+const SANDBOX_ARGS = await chromiumSandboxArgs();
 
 const REFUSAL = new Error("Cannot access a chrome-extension:// URL of different extension");
 /** Another installed extension, as Chrome names extension ids: 32 letters a-p. */
@@ -84,7 +85,7 @@ async function launchBrowser() {
 	return puppeteer.launch({
 		executablePath: await ensureChromiumExecutable(),
 		headless: true,
-		args: ["--no-sandbox", "--disable-setuid-sandbox", "--no-first-run", ...RENDERER_PRIORITY_ARGS],
+		args: [...SANDBOX_ARGS, "--no-first-run", ...RENDERER_PRIORITY_ARGS],
 	});
 }
 

@@ -3619,7 +3619,7 @@ async function spawnInlineWorker(): Promise<WorkerHandle> {
 		onExit: () => () => {},
 		async terminate() {
 			terminated = true;
-			core.terminate();
+			await core.terminate();
 		},
 	};
 }
@@ -3656,7 +3656,7 @@ async function initializeTabWorker(
 	// The floors keep the budgets positive when the remaining time is tiny;
 	// the caller's abort signal remains the hard backstop for the overshoot.
 	const remainingMs = timeoutMs - Math.round(performance.now() - deadlineStart);
-	// Cold-start guard: min(20s, 2/3 of remaining), floor 2s (see SETUP_BUDGET_*).
+	// Cold-start guard: min(20s, 2/3 of remaining), floor 5s (see SETUP_BUDGET_*).
 	const setupBudgetMs = Math.max(
 		SETUP_BUDGET_FLOOR_MS,
 		Math.min(SETUP_BUDGET_CAP_MS, Math.floor((remainingMs * 2) / 3)),
@@ -3694,7 +3694,7 @@ async function initializeTabWorker(
 			"Timed out waiting for tab worker setup",
 		);
 		// The ready wait gets only what is left of the caller's budget at
-		// this point; the floor covers sub-3s budgets where the 2s setup
+		// this point; the floor covers sub-5s budgets where the 5s setup
 		// floor alone exceeds it.
 		const readyBudgetMs = Math.max(READY_BUDGET_FLOOR_MS, timeoutMs - Math.round(performance.now() - deadlineStart));
 		return await raceWithTimeout(

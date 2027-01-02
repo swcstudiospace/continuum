@@ -59,6 +59,7 @@ import {
 	TimeoutError,
 } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
+import { hostTimeout } from "../helpers/slow-host";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -793,7 +794,7 @@ describe("pickElectronTarget", () => {
 			await invoke({ action: "close", name: borrowedName, kill: true });
 			expect(await probeCdpStatus(`${chromium.cdpUrl}/json/version`, { timeoutMs: 1500 })).toBe(200);
 		},
-		60_000,
+		hostTimeout(30_000, 2),
 	);
 
 	test.skipIf(!CHROMIUM_AVAILABLE)(
@@ -828,7 +829,7 @@ describe("pickElectronTarget", () => {
 			// POSIX reports a signal kill as a null exitCode with a signalCode.
 			expect(spawned.exitCode ?? spawned.signalCode).not.toBeNull();
 		},
-		60_000,
+		hostTimeout(30_000, 2),
 	);
 
 	test.skipIf(!CHROMIUM_AVAILABLE)(
@@ -922,7 +923,7 @@ try {
 				},
 			});
 		},
-		60_000,
+		hostTimeout(30_000, 2),
 	);
 
 	// Blank, internal and HTTP documents exercise different Chromium page classes.

@@ -19,9 +19,11 @@ import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index"
 import { ToolAbortError } from "@swcstudio/continuum-coding-agent/tools/tool-errors";
 import { isRecord } from "@swcstudio/continuum-utils";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
-import { chromiumAvailable } from "./chromium-probe";
+import { hostTimeout } from "../helpers/slow-host";
+import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
+const SANDBOX_ARGS = await chromiumSandboxArgs();
 const TAB_ID = 1;
 /** Chrome's refusal while another extension's frame is in the tab. */
 const FOREIGN_FRAME_REFUSAL = "Cannot access a chrome-extension:// URL of different extension";
@@ -317,7 +319,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches continuum from"
 		chromium = await puppeteer.launch({
 			executablePath,
 			headless: true,
-			args: ["--no-sandbox", "--disable-setuid-sandbox", "--no-first-run", ...RENDERER_PRIORITY_ARGS],
+			args: [...SANDBOX_ARGS, "--no-first-run", ...RENDERER_PRIORITY_ARGS],
 		});
 		site = Bun.serve({
 			hostname: "127.0.0.1",
@@ -860,7 +862,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("relay tabs Chrome detaches continuum from"
 			const attempts = ext.attachAttempts;
 			const started = Date.now();
 			await invoke({ action: "open", app: "relay", url: pageUrl, dialogs: "accept", timeout: 20 });
-			expect(Date.now() - started).toBeLessThan(10_000);
+			expect(Date.now() - started).toBeLessThan(hostTimeout(5_000, 2));
 			expect(ext.attachAttempts - attempts).toBe(1);
 			expect(getTab(name)).not.toBe(originalTab);
 			expect(original.isClosed()).toBe(owned);

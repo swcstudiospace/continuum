@@ -21,9 +21,10 @@ import {
 import type { ToolSession } from "@swcstudio/continuum-coding-agent/tools/index";
 import puppeteer, { type Browser, type Page, type WebWorker } from "puppeteer-core";
 import { type FixtureRelayExtension, prepareRelayExtension } from "./browser-relay-fixture";
-import { chromiumAvailable } from "./chromium-probe";
+import { chromiumAvailable, chromiumSandboxArgs } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
+const SANDBOX_ARGS = await chromiumSandboxArgs();
 
 const session = {
 	cwd: process.cwd(),
@@ -140,13 +141,7 @@ async function withRelay(run: (fixture: RelayFixture) => Promise<void>): Promise
 			enableExtensions: true,
 			userDataDir,
 			env: { ...process.env, CONTINUUM_CODING_AGENT_DIR: path.join(root, "continuum") },
-			args: [
-				"--no-sandbox",
-				"--disable-setuid-sandbox",
-				"--no-first-run",
-				"--no-default-browser-check",
-				"--use-mock-keychain",
-			],
+			args: [...SANDBOX_ARGS, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain"],
 		});
 		await browser.installExtension(install.dir);
 		const workerUrl = `chrome-extension://${install.id}/background.js`;
@@ -232,8 +227,7 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("background tab input", () => {
 			executablePath: await ensureChromiumExecutable(),
 			headless: true,
 			args: [
-				"--no-sandbox",
-				"--disable-setuid-sandbox",
+				...SANDBOX_ARGS,
 				"--no-first-run",
 				"--no-default-browser-check",
 				"--use-mock-keychain",

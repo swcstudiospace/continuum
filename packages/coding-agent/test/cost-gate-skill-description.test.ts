@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import * as path from "node:path";
 import { $ } from "bun";
+import { hostTimeout } from "./helpers/slow-host";
 
 const fixture = path.join(import.meta.dir, "fixtures/cost-gate-skill-description.ts");
 
@@ -24,5 +25,5 @@ it.each([
 	async (mode, calls, spent) => {
 		expect(await run(mode)).toEqual({ calls, spent });
 	},
-	60_000,
+	hostTimeout(15_000, 4),
 );

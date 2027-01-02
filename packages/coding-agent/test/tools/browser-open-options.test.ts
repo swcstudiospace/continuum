@@ -24,6 +24,7 @@ import { ToolAbortError, ToolError } from "@swcstudio/continuum-coding-agent/too
 import { isEnoent } from "@swcstudio/continuum-utils";
 import type { Browser, Page } from "puppeteer-core";
 import { rejectionOf } from "../helpers/rejection";
+import { hostTimeout } from "../helpers/slow-host";
 import { chromiumAvailable } from "./chromium-probe";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
@@ -735,70 +736,74 @@ await Promise.withResolvers().promise;`;
 		expect(getTab(name)).not.toBe(cancelled);
 	}, 20_000);
 
-	it("saves each tab's downloads into its own downloads directory, also after another tab closes", async () => {
-		let served = 0;
-		const gateReached = Promise.withResolvers<void>();
-		const gateOpened = Promise.withResolvers<void>();
-		const server = serve(async url => {
-			const tab = url.searchParams.get("tab");
-			if (url.pathname === "/gate") {
-				gateReached.resolve();
-				await gateOpened.promise;
-				return new Response("open");
-			}
-			if (url.pathname === "/file") return attachment(`tab ${tab}, download ${++served}\n`);
-			return html(`<a id="download" href="/file?tab=${tab}">download</a>`);
-		});
-		const first = await tempDir();
-		const second = await tempDir();
-		try {
-			const { invoke, run, open } = browserHost();
-			const download = async (name: string, beforeClick = "") =>
-				(await run(name, clickDownload(15000, beforeClick))) as { path: string };
-			const expectSaved = async (name: string, dir: string, content: string, beforeClick?: string) => {
-				expect((await download(name, beforeClick)).path).toBe(path.join(dir, "fixture.bin"));
-				expect(await Bun.file(path.join(dir, "fixture.bin")).text()).toBe(content);
-			};
-			const firstTab = `download-${crypto.randomUUID()}`;
-			const secondTab = `download-${crypto.randomUUID()}`;
-			await open({ name: firstTab, url: `${server.url.href}?tab=first`, downloads: first });
+	it(
+		"saves each tab's downloads into its own downloads directory, also after another tab closes",
+		async () => {
+			let served = 0;
+			const gateReached = Promise.withResolvers<void>();
+			const gateOpened = Promise.withResolvers<void>();
+			const server = serve(async url => {
+				const tab = url.searchParams.get("tab");
+				if (url.pathname === "/gate") {
+					gateReached.resolve();
+					await gateOpened.promise;
+					return new Response("open");
+				}
+				if (url.pathname === "/file") return attachment(`tab ${tab}, download ${++served}\n`);
+				return html(`<a id="download" href="/file?tab=${tab}">download</a>`);
+			});
+			const first = await tempDir();
+			const second = await tempDir();
+			try {
+				const { invoke, run, open } = browserHost();
+				const download = async (name: string, beforeClick = "") =>
+					(await run(name, clickDownload(hostTimeout(5_000, 3), beforeClick))) as { path: string };
+				const expectSaved = async (name: string, dir: string, content: string, beforeClick?: string) => {
+					expect((await download(name, beforeClick)).path).toBe(path.join(dir, "fixture.bin"));
+					expect(await Bun.file(path.join(dir, "fixture.bin")).text()).toBe(content);
+				};
+				const firstTab = `download-${crypto.randomUUID()}`;
+				const secondTab = `download-${crypto.randomUUID()}`;
+				await open({ name: firstTab, url: `${server.url.href}?tab=first`, downloads: first });
 
-			// `tab.title()` waits until the first tab's wait has pointed the browser's download folder at its own; the
-			// second tab then opens and points it at its own before the first tab's download starts.
-			const gate = JSON.stringify(`${server.url.href}gate`);
-			const firstDownload = expectSaved(
-				firstTab,
-				first,
-				"tab first, download 1\n",
-				`await tab.title(); await fetch(${gate});`,
-			);
-			await gateReached.promise;
-			await open({ name: secondTab, url: `${server.url.href}?tab=second`, downloads: second });
-			gateOpened.resolve();
-			await firstDownload;
-			// Google Chrome also saves models it downloads for itself into the download folder for a while, under GUID
-			// names, so the folder need not be empty: none of its files may be the first tab's. One Chrome moved away
-			// in between reads as empty.
-			const firstContent = "tab first, download 1\n";
-			const strays: string[] = [];
-			for (const name of await fs.readdir(second)) {
-				const file = Bun.file(path.join(second, name));
-				if (file.size !== firstContent.length) continue;
-				const text = await file.text().catch(error => {
-					if (isEnoent(error)) return "";
-					throw error;
-				});
-				if (text === firstContent) strays.push(name);
-			}
-			expect(strays).toEqual([]);
+				// `tab.title()` waits until the first tab's wait has pointed the browser's download folder at its own; the
+				// second tab then opens and points it at its own before the first tab's download starts.
+				const gate = JSON.stringify(`${server.url.href}gate`);
+				const firstDownload = expectSaved(
+					firstTab,
+					first,
+					"tab first, download 1\n",
+					`await tab.title(); await fetch(${gate});`,
+				);
+				await gateReached.promise;
+				await open({ name: secondTab, url: `${server.url.href}?tab=second`, downloads: second });
+				gateOpened.resolve();
+				await firstDownload;
+				// Google Chrome also saves models it downloads for itself into the download folder for a while, under GUID
+				// names, so the folder need not be empty: none of its files may be the first tab's. One Chrome moved away
+				// in between reads as empty.
+				const firstContent = "tab first, download 1\n";
+				const strays: string[] = [];
+				for (const name of await fs.readdir(second)) {
+					const file = Bun.file(path.join(second, name));
+					if (file.size !== firstContent.length) continue;
+					const text = await file.text().catch(error => {
+						if (isEnoent(error)) return "";
+						throw error;
+					});
+					if (text === firstContent) strays.push(name);
+				}
+				expect(strays).toEqual([]);
 
-			await expectSaved(secondTab, second, "tab second, download 2\n");
-			await invoke({ action: "close", name: secondTab });
-			await expectSaved(firstTab, first, "tab first, download 3\n");
-		} finally {
-			gateOpened.resolve();
-		}
-	}, 45_000);
+				await expectSaved(secondTab, second, "tab second, download 2\n");
+				await invoke({ action: "close", name: secondTab });
+				await expectSaved(firstTab, first, "tab first, download 3\n");
+			} finally {
+				gateOpened.resolve();
+			}
+		},
+		hostTimeout(20_000, 3),
+	);
 
 	it("saves a download started inside the tab's iframe into the tab's downloads directory", async () => {
 		const server = serve(url => {
